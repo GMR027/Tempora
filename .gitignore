@@ -1,0 +1,42 @@
+# Dependencias y build web
+node_modules/
+dist/
+dist-ssr/
+coverage/
+*.local
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# Rust / Tauri
+target/
+src-tauri/target/
+**/*.rs.bk
+
+# Android generado (build, no fuentes)
+src-tauri/gen/android/.gradle/
+src-tauri/gen/android/local.properties
+src-tauri/gen/android/**/build/
+src-tauri/gen/android/build/
+*.keystore
+*.jks
+
+# Flatpak
+.flatpak-builder/
+build-flatpak/
+repo/
+*.flatpak
+*.flatpakrepo
+
+# Entorno
+.env
+.env.*
+!.env.example
+
+# Editores y sistema
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+.DS_Store
+*.log

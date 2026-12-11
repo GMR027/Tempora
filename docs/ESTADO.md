@@ -1,0 +1,45 @@
+# Tempora — Tablero de avance
+
+> Fuente de verdad del avance. Se lee al inicio de cada sesión y se actualiza al cerrar cada fase.
+
+**Última actualización:** 2026-12-11
+**Fase en curso:** F0 · Fundaciones
+**Última fase aprobada:** ninguna
+**Siguiente fase pendiente:** F0 · Fundaciones
+
+## Tablero
+
+| Fase | Nombre | Estado | Fecha | Reporte | Notas |
+|---|---|---|---|---|---|
+| F0 | Fundaciones | En curso | 2026-12-11 | — | APK se verifica en F0; instalación real en F5 |
+| F1 | Calendarios y armazón | Pendiente | — | — | — |
+| F2 | Eventos y vistas | Pendiente | — | — | — |
+| F3 | Recurrencia y zonas horarias | Pendiente | — | — | — |
+| F4 | Tareas y búsqueda | Pendiente | — | — | — |
+| F5 | Portabilidad de datos + checkpoint Android | Pendiente | — | — | — |
+| F6 | Recordatorios Linux | Pendiente | — | — | — |
+| F7 | Recordatorios Android | Pendiente | — | — | Requiere teléfono físico |
+| F8 | Widget Android | Pendiente | — | — | Requiere teléfono físico |
+| F9 | Diseño visual y accesibilidad | Pendiente | — | — | — |
+| F10 | Empaquetado y release | Pendiente | — | — | — |
+
+## Significado de los estados
+
+- **Pendiente:** no iniciada.
+- **En curso:** se está construyendo; no se trabaja en otra fase a la vez.
+- **En revisión:** construida; esperando aprobación del usuario.
+- **Aprobada:** aprobada por el usuario y tag `fase-N-aprobada` creado.
+- **Bloqueada:** no puede avanzar por una dependencia externa.
+
+## Reglas para actualizar este archivo
+
+1. Al iniciar una fase: cambia su estado a `En curso`, pon la fecha y actualiza «Fase en curso».
+2. Al terminar la construcción y las pruebas: cambia a `En revisión` y enlaza el reporte en `docs/reportes/fase-N/`.
+3. Cuando el usuario apruebe: cambia a `Aprobada`, escribe la fecha, crea el tag y actualiza «Última fase aprobada» y «Siguiente fase pendiente».
+4. Si una fase se bloquea: usa `Bloqueada` y explica la dependencia en Notas.
+5. No marques una fase como aprobada sin confirmación explícita del usuario.
+
+## Bitácora
+
+- **2026-12-11** — Plan de 11 fases aprobado y guardado. Proyecto sin iniciar; siguiente fase: F0 · Fundaciones.
+- **2026-12-11** — F0 iniciada. Decisiones: identidad `GMR027 <GMR027@users.noreply.github.com>`, app id `io.github.gmr027.tempora`, rama por fase, teléfono antes de F5. El APK se verifica por firma/manifiesto en F0; instalación real en F5.
