@@ -2286,14 +2286,30 @@ pub fn search(
     let mut events: Vec<Event> = Vec::new();
     let mut masters: Vec<Event> = Vec::new();
     // Una serie terminada puede tener una ocurrencia movida al rango; esas
-    // series no se descartan por la cota del RRULE.
-    let overridden_event_ids: std::collections::HashSet<String> = {
+    // series no se descartan por la cota del RRULE. Solo interesan las
+    // excepciones que solapan el rango de fechas.
+    let overridden_event_ids: std::collections::HashSet<String> = if date_filter.is_some() {
         let mut statement = conn.prepare(
             "SELECT DISTINCT event_id FROM event_overrides
-             WHERE user_id = ?1 AND deleted_at IS NULL",
+             WHERE user_id = ?1 AND deleted_at IS NULL
+               AND (
+                 (all_day = 0 AND start_utc < ?3 AND end_utc > ?2)
+                 OR (all_day = 1 AND start_local < ?5 AND end_local > ?4)
+               )",
         )?;
-        let rows = statement.query_map([&user_id], |row| row.get::<_, String>(0))?;
+        let rows = statement.query_map(
+            params![
+                user_id,
+                range_start.map(format_utc),
+                range_end.map(format_utc),
+                range_start_date,
+                range_end_date
+            ],
+            |row| row.get::<_, String>(0),
+        )?;
         rows.collect::<rusqlite::Result<_>>()?
+    } else {
+        std::collections::HashSet::new()
     };
 
     let event_window = EventSearchWindow {

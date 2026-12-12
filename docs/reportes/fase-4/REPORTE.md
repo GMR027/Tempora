@@ -55,8 +55,8 @@ La búsqueda usa FTS5 con `unicode61 remove_diacritics 2`: «reunion» encuentra
 | `cargo test` | 99/99 |
 | `vitest run --coverage` | 57/57 |
 | Playwright E2E | 6/6 |
-| Cobertura Rust (total) | 96,38 % líneas |
-| Cobertura Rust (servicio) | 96,85 % líneas |
+| Cobertura Rust (total) | 96,37 % líneas |
+| Cobertura Rust (servicio) | 96,83 % líneas |
 | Cobertura Rust (comandos) | 94,94 % líneas |
 | Cobertura Rust (DB) | 99,50 % líneas |
 | Cobertura web | 88,07 % líneas, 81,48 % ramas |
@@ -80,7 +80,7 @@ Casos cubiertos:
 |---|---|
 | Búsqueda «indice 4999» con 10 000 entidades (release) | **1,61 ms** |
 | Búsqueda amplia con 10 000 series recurrentes y filtro de fecha (release) | **96,26 ms** |
-| Búsqueda con 10 000 series terminadas fuera del rango + 1 evento (release) | **103,33 ms** |
+| Búsqueda con 10 000 series terminadas fuera del rango + 1 evento (release) | **102,30 ms** |
 | Límite de la puerta | 200 ms |
 
 La primera prueba inserta 5 000 eventos y 5 000 tareas, busca un término que coincide con una de cada grupo y mide solo la consulta. La segunda inserta 10 000 series diarias y busca un término común con un rango de dos días; es el caso más costoso porque obliga a expandir hasta 50 series.
@@ -126,7 +126,7 @@ Sin P0. El revisor encontró un P1 y dos P2; todos se corrigieron:
 | P3 | Evidencia manual incompleta y capturas E2E sobrescritas | La verificación incluye las tres tareas y la consulta; Playwright escribe en `test-results/` y la evidencia final se copia de forma deliberada. |
 | P3 | Etiqueta ambigua en la casilla de una tarea cancelada | Etiqueta específica «Tarea cancelada: …». |
 | P3 | Afirmaciones imprecisas del reporte | Se corrigieron invalidación, reapertura desde el panel y semántica del límite. |
-| P3 rendimiento | 10 000 series recurrentes con filtro de fechas superaban los 200 ms en la medición del revisor | Corte temprano al alcanzar 50 resultados, descarte seguro de series terminadas y corte de tareas después de ordenar: **96,26 ms** y **103,33 ms** release, con tests y evidencia propios. |
+| P3 rendimiento | 10 000 series recurrentes con filtro de fechas superaban los 200 ms en la medición del revisor | Corte temprano al alcanzar 50 resultados, descarte seguro de series terminadas y corte de tareas después de ordenar: **96,26 ms** y **102,30 ms** release, con tests y evidencia propios. |
 | P2 revisor | El corte temprano de tareas podía omitir una pendiente entre 50 completadas | Las tareas se recopilan y ordenan antes de truncar; test con 60 completadas + 1 pendiente. |
 | P1 revisor | El descarte de series terminadas perdía una ocurrencia movida al rango | Las series con excepciones nunca se descartan por la cota del RRULE; test de ocurrencia movida de 2000 a 2026. |
 | P2 revisor | La cota mensual/anual con COUNT era incorrecta para días 31 o 29 de febrero | Solo se descartan reglas diarias/semanales sin `BY*`; test mensual del 31 de enero con ocurrencia el 31 de marzo. |
