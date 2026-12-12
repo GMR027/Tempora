@@ -124,6 +124,19 @@ describe("SearchBar", () => {
     expect(onOpenTask).toHaveBeenCalledWith(task);
   });
 
+  it("muestra la hora del resultado en la zona del usuario", async () => {
+    searchMock.mockResolvedValue({
+      events: [{ ...event, timezone: "UTC", startLocal: "2026-12-14T16:00:00" }],
+      tasks: [],
+    });
+    const user = userEvent.setup();
+    renderBar();
+
+    await user.type(screen.getByLabelText("Buscar"), "reunion");
+
+    expect(await screen.findByText(/2026-12-14 10:00/)).toBeVisible();
+  });
+
   it("filtra por calendario y rango de fechas", async () => {
     const user = userEvent.setup();
     renderBar();

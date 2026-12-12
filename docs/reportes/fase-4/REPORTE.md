@@ -21,7 +21,7 @@ La búsqueda usa FTS5 con `unicode61 remove_diacritics 2`: «reunion» encuentra
 | UI tareas | Panel lateral, editor modal, completar/reabrir y borrar con confirmación | Hecho |
 | Superposición | Tareas pendientes con vencimiento como eventos de todo el día | Hecho |
 | UI búsqueda | Buscador con debounce, filtros y resultados agrupados | Hecho |
-| Pruebas | 93 Rust, 56 web y 6 E2E Playwright | Hecho |
+| Pruebas | 93 Rust, 57 web y 6 E2E Playwright | Hecho |
 | Rendimiento | Búsqueda con 10 000 entidades en 1,61 ms (release) | Hecho |
 | Builds | Linux, Flatpak y APK actualizados | Hecho |
 
@@ -53,7 +53,7 @@ La búsqueda usa FTS5 con `unicode61 remove_diacritics 2`: «reunion» encuentra
 | Suite | Resultado |
 |---|---|
 | `cargo test` | 93/93 |
-| `vitest run --coverage` | 56/56 |
+| `vitest run --coverage` | 57/57 |
 | Playwright E2E | 6/6 |
 | Cobertura Rust (total) | 95,82 % líneas |
 | Cobertura Rust (servicio) | 96,18 % líneas |
@@ -126,7 +126,7 @@ La limitación de excepciones no indexadas por título propio sigue documentada;
 
 ## 10. Bugs conocidos y limitaciones
 
-1. **Búsqueda de excepciones:** el índice guarda el maestro del evento; una instancia con título propio solo se encuentra por el título del maestro.
+1. **Búsqueda de excepciones:** el índice guarda el maestro del evento; una instancia con título propio solo se encuentra por el título del maestro. Sin filtro de fechas, el calendario del resultado es el del maestro; con rango se aplica el de la ocurrencia.
 2. **Series terminadas:** sin filtro de fechas, una serie concluida sigue apareciendo como maestro; con rango de fechas se comprueba su expansión real.
 3. **Rango de fechas completo:** la búsqueda por fechas exige «desde» y «hasta»; con un solo extremo no se aplica el filtro.
 4. **Sin búsqueda avanzada:** no hay operadores, comodines manuales ni filtros por estado o prioridad en F4.

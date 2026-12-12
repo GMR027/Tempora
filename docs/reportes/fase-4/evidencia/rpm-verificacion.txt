@@ -1,5 +1,5 @@
 == RPM F4 final ==
--rw-r--r--. 1 edgar edgar 4.1M dic 12 06:42 /home/edgar/Documentos/programacion/Tempora/src-tauri/target/release/bundle/rpm/Tempora-0.1.0-1.aarch64.rpm
+-rw-r--r--. 1 edgar edgar 4.1M dic 12 06:57 /home/edgar/Documentos/programacion/Tempora/src-tauri/target/release/bundle/rpm/Tempora-0.1.0-1.aarch64.rpm
 
 Name        : tempora
 Epoch       : 0
@@ -12,7 +12,7 @@ Size        : 10449532
 License     : MIT
 Signature   : (none)
 Source RPM  : (none)
-Build Date  : sáb 12 dic 2026 06:42:26
+Build Date  : sáb 12 dic 2026 06:57:10
 Build Host  : (none)
 Summary     : Calendario personal local-first para Linux y Android
 Description :
@@ -20,4 +20,4 @@ Calendario personal local-first para Linux y Android
 
 /home/edgar/Documentos/programacion/Tempora/src-tauri/target/release/bundle/rpm/Tempora-0.1.0-1.aarch64.rpm: digests BIEN
 
-512b1521e21c40ad7fe7ac9719894b34cbb1a2873c884100407d4b193537da3d  /home/edgar/Documentos/programacion/Tempora/src-tauri/target/release/bundle/rpm/Tempora-0.1.0-1.aarch64.rpm
+3372350141d1930d1c0b1d5ee054d2058241e21f921f6285a6397d4ecf3e0b81  /home/edgar/Documentos/programacion/Tempora/src-tauri/target/release/bundle/rpm/Tempora-0.1.0-1.aarch64.rpm
