@@ -107,7 +107,7 @@ function installTauriMock() {
             name: "Tempora",
             version: "0.1.0",
             dbReady: true,
-            schemaVersion: 7,
+            schemaVersion: 8,
           };
         case "complete_onboarding":
           state.onboarded = true;
@@ -165,6 +165,8 @@ function installTauriMock() {
             : state.defaultCalendarId;
           state.runInBackground = Boolean(args.runInBackground ?? state.runInBackground);
           return bootstrap().settings;
+        case "autostart_supported":
+          return true;
         case "autostart_enabled":
           return false;
         case "set_autostart":

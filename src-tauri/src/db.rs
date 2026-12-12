@@ -8,7 +8,7 @@ use std::path::Path;
 use rusqlite::Connection;
 
 /// Última versión de esquema que conoce esta build.
-pub const SCHEMA_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: i64 = 8;
 
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001_init.sql")),
@@ -18,6 +18,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (5, include_str!("../migrations/0005_tasks_search.sql")),
     (6, include_str!("../migrations/0006_portability.sql")),
     (7, include_str!("../migrations/0007_reminders.sql")),
+    (8, include_str!("../migrations/0008_alarm_hardening.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -165,7 +166,7 @@ mod tests {
             )
             .expect("leer schema_version");
         assert_eq!(value, SCHEMA_VERSION.to_string());
-        assert_eq!(value, "7");
+        assert_eq!(value, "8");
     }
 
     #[test]
@@ -212,7 +213,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("versión v2");
-        assert_eq!(version, 7);
+        assert_eq!(version, 8);
         for table in ["calendars", "events", "tasks"] {
             let exists: i64 = conn
                 .query_row(
@@ -417,6 +418,70 @@ mod tests {
     }
 
     #[test]
+    fn migracion_v6_a_v8_conserva_eventos_y_crea_alarmas() {
+        let mut conn = memory();
+        apply_migrations(&mut conn, &MIGRATIONS[..6]).expect("migrar a v6");
+        conn.execute(
+            "INSERT INTO users (id, display_name, created_at, updated_at)
+             VALUES ('u1', 'Local', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .expect("usuario");
+        conn.execute(
+            "INSERT INTO calendars
+                (id, user_id, name, color, visible, is_default, sort_order, created_at, updated_at)
+             VALUES ('c1', 'u1', 'Personal', '#4f46e5', 1, 1, 0,
+                     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .expect("calendario");
+        conn.execute(
+            "INSERT INTO events
+                (id, user_id, calendar_id, title, start_utc, end_utc, start_local, end_local,
+                 timezone, all_day, status, created_at, updated_at)
+             VALUES ('e1', 'u1', 'c1', 'Evento F5',
+                     '2026-12-14T16:00:00Z', '2026-12-14T17:00:00Z',
+                     '2026-12-14T10:00:00', '2026-12-14T11:00:00',
+                     'America/Mexico_City', 0, 'confirmed',
+                     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .expect("evento");
+
+        apply_migrations(&mut conn, MIGRATIONS).expect("migrar a v7");
+
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .expect("versión");
+        assert_eq!(version, 8);
+        let title: String = conn
+            .query_row("SELECT title FROM events WHERE id = 'e1'", [], |row| {
+                row.get(0)
+            })
+            .expect("evento conservado");
+        assert_eq!(title, "Evento F5");
+        for table in ["reminders", "alarm_jobs"] {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                    [table],
+                    |row| row.get(0),
+                )
+                .expect("tabla de alarmas");
+            assert_eq!(exists, 1, "falta {table}");
+        }
+        let index: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master
+                 WHERE type = 'index' AND name = 'idx_alarm_jobs_event'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("índice de evento");
+        assert_eq!(index, 1);
+    }
+
+    #[test]
     fn migracion_v2_a_v4_conserva_calendarios() {
         let mut conn = memory();
         apply_migrations(&mut conn, &MIGRATIONS[..2]).expect("migrar a v2");
@@ -519,7 +584,7 @@ mod tests {
             error,
             DbError::DatabaseNewer {
                 found: 99,
-                supported: 7
+                supported: 8
             }
         ));
 
@@ -557,7 +622,7 @@ mod tests {
             error,
             DbError::DatabaseNewer {
                 found: 99,
-                supported: 7
+                supported: 8
             }
         ));
     }

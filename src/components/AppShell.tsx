@@ -331,8 +331,15 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
     } else {
       saved = await createEvent.mutateAsync(input);
     }
-    await commands.setEventReminders(saved.id, reminders);
-    await queryClient.invalidateQueries({ queryKey: ["event-reminders", saved.id] });
+    const seriesOnly =
+      editor?.mode === "edit" &&
+      editor.event.recurring &&
+      Boolean(editor.event.occurrenceId) &&
+      scope === "this";
+    if (!seriesOnly) {
+      await commands.setEventReminders(saved.id, reminders);
+      await queryClient.invalidateQueries({ queryKey: ["event-reminders", saved.id] });
+    }
   }
 
   async function deleteCurrentEvent(scope: "this" | "all") {
@@ -359,11 +366,13 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
         listen<{
           eventId: string;
           occurrenceId: string;
+          startLocal: string;
         }>("open-event", async ({ payload }) => {
           try {
             const event = await commands.getEventOccurrence(
               payload.eventId,
               payload.occurrenceId,
+              payload.startLocal,
               bootstrap.settings.timezone,
             );
             setEditor({ mode: "edit", event });
@@ -718,15 +727,53 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
         </main>
       </div>
 
-      {editor ? (
+      {editor && editor.mode === "edit" && remindersQuery.isPending ? (
+        <div
+          aria-label={t("Editar evento")}
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          role="dialog"
+        >
+          <div className="w-full max-w-sm rounded-lg border border-neutral-700 bg-neutral-900 p-4 text-sm">
+            <p>{t("Cargando recordatorios…")}</p>
+            <button
+              className="mt-3 rounded border border-neutral-600 px-3 py-1.5 text-xs"
+              onClick={() => setEditor(null)}
+              type="button"
+            >
+              {t("Cerrar")}
+            </button>
+          </div>
+        </div>
+      ) : editor && editor.mode === "edit" && remindersQuery.isError ? (
+        <div
+          aria-label={t("Editar evento")}
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          role="dialog"
+        >
+          <div className="w-full max-w-sm rounded-lg border border-neutral-700 bg-neutral-900 p-4 text-sm">
+            <p>{t("No se pudieron cargar los recordatorios.")}</p>
+            <div className="mt-3 flex gap-2">
+              <button
+                className="rounded border border-neutral-600 px-3 py-1.5 text-xs"
+                onClick={() => setEditor(null)}
+                type="button"
+              >
+                {t("Cerrar")}
+              </button>
+              <button
+                className="rounded bg-indigo-600 px-3 py-1.5 text-xs"
+                onClick={() => remindersQuery.refetch()}
+                type="button"
+              >
+                {t("Reintentar")}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : editor ? (
         <EventEditor
-          key={
-            editor.mode === "edit"
-              ? `edit-${editor.event.id}-${(remindersQuery.data ?? [])
-                  .map((reminder) => reminder.minutesBefore)
-                  .join("-")}`
-              : "create"
-          }
           calendars={bootstrap.calendars}
           defaultAllDay={editorDefaults.allDay}
           defaultEnd={editorDefaults.end}

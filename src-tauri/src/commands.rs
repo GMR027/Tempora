@@ -304,9 +304,22 @@ fn autostart_path() -> Result<std::path::PathBuf, ApiError> {
 }
 
 #[tauri::command]
+pub fn autostart_supported() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        return std::env::var_os("FLATPAK_ID").is_none();
+    }
+    #[allow(unreachable_code)]
+    false
+}
+
+#[tauri::command]
 pub fn autostart_enabled() -> Result<bool, ApiError> {
     #[cfg(target_os = "linux")]
     {
+        if std::env::var_os("FLATPAK_ID").is_some() {
+            return Ok(false);
+        }
         return Ok(autostart_path()?.is_file());
     }
     #[allow(unreachable_code)]
@@ -354,10 +367,11 @@ pub fn get_event_occurrence(
     state: State<'_, AppState>,
     event_id: String,
     occurrence_local: String,
+    start_local: String,
     timezone: String,
 ) -> Result<Event, ApiError> {
     with_db(state, |conn| {
-        service::get_event_occurrence(conn, &event_id, &occurrence_local, &timezone)
+        service::get_event_occurrence(conn, &event_id, &occurrence_local, &start_local, &timezone)
     })
 }
 
@@ -580,7 +594,7 @@ mod tests {
     use super::*;
     use crate::backup::BackupInfo;
     use crate::ical::ImportReport;
-    use crate::models::{Bootstrap, Calendar, Event, SearchResults, Task};
+    use crate::models::{Bootstrap, Calendar, Event, Reminder, SearchResults, Task};
 
     fn test_state() -> AppState {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -623,6 +637,7 @@ mod tests {
                 update_event_occurrence,
                 delete_event_occurrence,
                 delete_event,
+                autostart_supported,
                 autostart_enabled,
                 set_autostart,
                 get_event_occurrence,
@@ -725,7 +740,7 @@ mod tests {
 
         let info: AppInfo = call(&webview, "app_info", json!({})).expect("app_info");
         assert!(info.db_ready);
-        assert_eq!(info.schema_version, 7);
+        assert_eq!(info.schema_version, 8);
     }
 
     #[test]
@@ -799,6 +814,85 @@ mod tests {
         )
         .expect("listar de nuevo");
         assert!(events.is_empty());
+    }
+
+    #[test]
+    fn comandos_de_recordatorios_funcionan_por_ipc() {
+        let app = build_app(test_state());
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("crear webview");
+
+        let state: Bootstrap = call(
+            &webview,
+            "complete_onboarding",
+            json!({ "timezone": "UTC", "weekStart": 1 }),
+        )
+        .expect("onboarding");
+        let calendar_id = state.calendars[0].id.clone();
+        let input = json!({
+            "calendarId": calendar_id,
+            "title": "Con recordatorio",
+            "description": "",
+            "location": "",
+            "url": "",
+            "start": "2026-12-14T10:00",
+            "end": "2026-12-14T11:00",
+            "allDay": false,
+            "timezone": "UTC",
+            "status": "confirmed"
+        });
+        let event: Event =
+            call(&webview, "create_event", json!({ "input": input })).expect("crear evento");
+
+        let reminders: Vec<Reminder> = call(
+            &webview,
+            "set_event_reminders",
+            json!({ "eventId": event.id, "minutes": [10, 30] }),
+        )
+        .expect("guardar recordatorios");
+        assert_eq!(reminders.len(), 2);
+        assert_eq!(reminders[0].minutes_before, 10);
+
+        let listed: Vec<Reminder> = call(
+            &webview,
+            "list_event_reminders",
+            json!({ "eventId": event.id }),
+        )
+        .expect("listar recordatorios");
+        assert_eq!(listed.len(), 2);
+
+        let same: Vec<Reminder> = call(
+            &webview,
+            "set_event_reminders",
+            json!({ "eventId": event.id, "minutes": [30, 10] }),
+        )
+        .expect("guardar de nuevo");
+        assert_eq!(same[0].id, reminders[0].id);
+
+        let resolved: Event = call(
+            &webview,
+            "get_event_occurrence",
+            json!({
+                "eventId": event.id,
+                "occurrenceLocal": "",
+                "startLocal": "",
+                "timezone": "UTC"
+            }),
+        )
+        .expect("resolver evento");
+        assert_eq!(resolved.id, event.id);
+
+        let error: Value = call::<Value>(
+            &webview,
+            "snooze_alarm",
+            json!({ "id": "no-existe", "minutes": 10 }),
+        )
+        .expect_err("alarma inexistente");
+        assert_eq!(error["code"], "not_found");
+        let error: Value = call::<Value>(&webview, "dismiss_alarm", json!({ "id": "no-existe" }))
+            .expect_err("alarma inexistente");
+        assert_eq!(error["code"], "not_found");
     }
 
     #[test]

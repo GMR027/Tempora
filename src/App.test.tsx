@@ -40,6 +40,7 @@ const api = vi.hoisted(() => ({
   restoreBackup: vi.fn(),
   importIcsFile: vi.fn(),
   exportIcsFile: vi.fn(),
+  autostartSupported: vi.fn(),
   autostartEnabled: vi.fn(),
   setAutostart: vi.fn(),
 }));
@@ -261,6 +262,9 @@ describe("App F1", () => {
       sizeBytes: 1024,
     });
     api.updateSettings.mockResolvedValue(ready.settings);
+    api.autostartSupported.mockResolvedValue(true);
+    api.autostartEnabled.mockResolvedValue(false);
+    api.setAutostart.mockResolvedValue(true);
   });
 
   it("muestra el estado de carga", () => {

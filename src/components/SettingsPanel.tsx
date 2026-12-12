@@ -68,9 +68,14 @@ export default function SettingsPanel({ bootstrap, onClose }: Props) {
     queryKey: ["backups"],
     queryFn: () => commands.listBackups(),
   });
+  const autostartSupportedQuery = useQuery({
+    queryKey: ["autostart-supported"],
+    queryFn: () => commands.autostartSupported(),
+  });
   const autostartQuery = useQuery({
     queryKey: ["autostart"],
     queryFn: () => commands.autostartEnabled(),
+    enabled: autostartSupportedQuery.data === true,
   });
   const autostart = useMutation({
     mutationFn: (enabled: boolean) => commands.setAutostart(enabled),
@@ -354,15 +359,17 @@ export default function SettingsPanel({ bootstrap, onClose }: Props) {
             />
             {t("Cerrar la ventana y seguir en segundo plano")}
           </label>
-          <label className="flex items-center gap-2 text-sm sm:col-span-2">
-            <input
-              checked={autostartQuery.data ?? false}
-              disabled={autostart.isPending || autostartQuery.isPending}
-              onChange={(event) => autostart.mutate(event.target.checked)}
-              type="checkbox"
-            />
-            {t("Iniciar Tempora con el sistema")}
-          </label>
+          {autostartSupportedQuery.data ? (
+            <label className="flex items-center gap-2 text-sm sm:col-span-2">
+              <input
+                checked={autostartQuery.data ?? false}
+                disabled={autostart.isPending || autostartQuery.isPending}
+                onChange={(event) => autostart.mutate(event.target.checked)}
+                type="checkbox"
+              />
+              {t("Iniciar Tempora con el sistema")}
+            </label>
+          ) : null}
           <div className="flex items-end gap-2 sm:col-span-2">
             <button
               className="rounded bg-indigo-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-60"

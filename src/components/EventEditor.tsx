@@ -113,6 +113,7 @@ export default function EventEditor({
   const [scope, setScope] = useState<"this" | "all">(
     event?.recurring && event.occurrenceId && mode === "edit" ? "this" : "all",
   );
+  const remindersLocked = mode === "edit" && Boolean(event?.recurring) && scope === "this";
   const [selectedReminders, setSelectedReminders] = useState<number[]>(reminders);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -335,7 +336,7 @@ export default function EventEditor({
             </fieldset>
           ) : null}
 
-          <fieldset className="text-sm sm:col-span-2">
+          <fieldset className="text-sm sm:col-span-2" disabled={remindersLocked}>
             <legend className="mb-1 text-neutral-300">{t("Recordatorios")}</legend>
             <div className="flex flex-wrap gap-x-4 gap-y-1">
               {REMINDER_OPTIONS.map((option) => (
@@ -355,6 +356,11 @@ export default function EventEditor({
                 </label>
               ))}
             </div>
+            {remindersLocked ? (
+              <p className="mt-1 text-xs text-neutral-400">
+                {t("Los recordatorios se aplican a toda la serie.")}
+              </p>
+            ) : null}
           </fieldset>
 
           <label className="flex items-center gap-2 text-sm sm:col-span-2">

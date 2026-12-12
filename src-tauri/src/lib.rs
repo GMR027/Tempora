@@ -39,6 +39,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::update_event_occurrence,
         commands::delete_event_occurrence,
         commands::delete_event,
+        commands::autostart_supported,
         commands::autostart_enabled,
         commands::set_autostart,
         commands::get_event_occurrence,
@@ -87,11 +88,14 @@ fn scheduler_loop(app: AppHandle) {
                 if let Err(error) = crate::service::sync_alarm_jobs(conn, now) {
                     eprintln!("[tempora] no se pudieron sincronizar alarmas: {error}");
                 }
+                let language = crate::service::read_settings(conn)
+                    .map(|settings| settings.language)
+                    .unwrap_or_else(|_| "es".to_string());
                 match crate::service::take_due_alarms(conn, now) {
                     Ok(alarms) => {
                         drop(guard);
                         for alarm in alarms {
-                            notify_alarm(app.clone(), alarm);
+                            notify_alarm(app.clone(), alarm, language.clone());
                         }
                     }
                     Err(error) => {
@@ -105,15 +109,20 @@ fn scheduler_loop(app: AppHandle) {
 }
 
 #[cfg(target_os = "linux")]
-fn notify_alarm(app: AppHandle, alarm: crate::models::AlarmNotification) {
+fn notify_alarm(app: AppHandle, alarm: crate::models::AlarmNotification, language: String) {
     std::thread::spawn(move || {
         let body = format!("{} · {}", alarm.title, alarm.start_local.replace('T', " "));
+        let (open, snooze) = if language == "en" {
+            ("Open", "Snooze 10 min")
+        } else {
+            ("Abrir", "Posponer 10 min")
+        };
         let notification = notify_rust::Notification::new()
             .appname("Tempora")
             .summary("Tempora")
             .body(&body)
-            .action("default", "Abrir")
-            .action("snooze", "Posponer 10 min")
+            .action("default", open)
+            .action("snooze", snooze)
             .show();
         match notification {
             Ok(handle) => {
@@ -148,7 +157,7 @@ fn notify_alarm(app: AppHandle, alarm: crate::models::AlarmNotification) {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn notify_alarm(_app: AppHandle, alarm: crate::models::AlarmNotification) {
+fn notify_alarm(_app: AppHandle, alarm: crate::models::AlarmNotification, _language: String) {
     eprintln!(
         "[tempora] recordatorio (sin notificador en esta plataforma): {}",
         alarm.title
@@ -157,11 +166,12 @@ fn notify_alarm(_app: AppHandle, alarm: crate::models::AlarmNotification) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+    let builder = tauri::Builder::default();
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
         show_main_window(app);
     }));
+    let builder = builder.plugin(tauri_plugin_dialog::init());
 
     builder
         .setup(|app| {

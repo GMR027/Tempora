@@ -19,6 +19,7 @@ const api = vi.hoisted(() => ({
   exportIcsContent: vi.fn(),
   importIcsFile: vi.fn(),
   exportIcsFile: vi.fn(),
+  autostartSupported: vi.fn(),
   autostartEnabled: vi.fn(),
   setAutostart: vi.fn(),
 }));
@@ -89,6 +90,7 @@ describe("SettingsPanel", () => {
     });
     api.exportIcsContent.mockResolvedValue("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n");
     api.exportIcsFile.mockResolvedValue(null);
+    api.autostartSupported.mockResolvedValue(true);
     api.autostartEnabled.mockResolvedValue(false);
     api.setAutostart.mockResolvedValue(true);
     dialog.open.mockResolvedValue("/tmp/entrada.ics");
@@ -121,6 +123,18 @@ describe("SettingsPanel", () => {
         true,
       );
     });
+  });
+
+  it("oculta el autostart cuando la plataforma no lo soporta", async () => {
+    api.autostartSupported.mockResolvedValue(false);
+    renderPanel();
+
+    await waitFor(() => expect(api.autostartSupported).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("checkbox", { name: "Iniciar Tempora con el sistema" }),
+      ).not.toBeInTheDocument(),
+    );
   });
 
   it("exporta el calendario seleccionado a un archivo", async () => {

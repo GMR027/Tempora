@@ -128,6 +128,38 @@ describe("EventEditor", () => {
     });
   });
 
+  it("bloquea los recordatorios al editar una sola ocurrencia", async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    const recurring = {
+      ...event,
+      recurring: true,
+      occurrenceId: "2026-12-14T10:00:00",
+      rrule: "FREQ=DAILY;COUNT=3",
+    };
+
+    render(
+      <EventEditor
+        calendars={[personal]}
+        defaultAllDay={false}
+        defaultEnd=""
+        defaultStart=""
+        defaultTimezone="UTC"
+        event={recurring}
+        mode="edit"
+        onClose={vi.fn()}
+        onSave={onSave}
+      />,
+    );
+
+    const reminder = screen.getByRole("checkbox", { name: "Al empezar" });
+    expect(reminder).toBeDisabled();
+    expect(screen.getByText("Los recordatorios se aplican a toda la serie.")).toBeVisible();
+
+    await user.click(screen.getByRole("radio", { name: "Todas las ocurrencias" }));
+    expect(reminder).toBeEnabled();
+  });
+
   it("envía los recordatorios seleccionados", async () => {
     const { onSave } = renderCreate();
     const user = userEvent.setup();
