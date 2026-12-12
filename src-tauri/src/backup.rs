@@ -253,10 +253,9 @@ pub fn restore_database(
             ServiceError::Backup(format!("no se pudo apartar la base actual: {error}"))
         })?;
     }
-    for suffix in ["-wal", "-shm", "-journal"] {
-        let _ = std::fs::remove_file(format!("{}{suffix}", database_path.display()));
-    }
+    remove_sidecars(database_path);
     if let Err(error) = std::fs::rename(&temp, database_path) {
+        remove_sidecars(database_path);
         if had_database {
             let _ = std::fs::rename(&previous, database_path);
         }
@@ -267,17 +266,25 @@ pub fn restore_database(
 
     match db::open(database_path) {
         Ok(mut conn) => {
-            let _ = std::fs::remove_file(&previous);
             crate::service::repair_defaults(&mut conn)?;
+            let _ = std::fs::remove_file(&previous);
             Ok(conn)
         }
         Err(error) => {
+            remove_sidecars(database_path);
             let _ = std::fs::remove_file(database_path);
             if had_database {
                 let _ = std::fs::rename(&previous, database_path);
             }
+            remove_sidecars(database_path);
             Err(error.into())
         }
+    }
+}
+
+fn remove_sidecars(database_path: &Path) {
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let _ = std::fs::remove_file(format!("{}{suffix}", database_path.display()));
     }
 }
 

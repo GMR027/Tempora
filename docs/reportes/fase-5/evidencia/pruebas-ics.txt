@@ -1,21 +1,22 @@
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.57s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.84s
      Running unittests src/lib.rs (src-tauri/target/debug/build/tempora/ef0ac9e375d7c790/out/tempora_lib-ef0ac9e375d7c790)
 
-running 12 tests
-test ical::tests::exporta_todo_el_dia_exdate_y_prioridades ... ok
-test ical::tests::importa_todo_el_dia_y_excepcion_de_serie ... ok
-test ical::tests::rechaza_archivos_corruptos_y_calendarios_inexistentes ... ok
-test ical::tests::rechaza_duracion_invalida ... ok
-test ical::tests::exporta_e_importa_round_trip ... ok
+running 13 tests
 test ical::tests::exporta_exdate_y_recurrence_id ... ok
-test ical::tests::recurrencia_id_usa_la_zona_del_maestro ... ok
-test ical::tests::importa_duracion_y_trunca_campos_largos ... ok
-test ical::tests::reporta_elementos_invalidos_sin_abortar_el_archivo ... ok
-test ical::tests::importa_variantes_de_fechas_estados_y_prioridades ... ok
+test ical::tests::importa_todo_el_dia_y_excepcion_de_serie ... ok
 test ical::tests::importa_horas_ambiguas_y_rechaza_huecos_dst ... ok
+test ical::tests::exporta_todo_el_dia_exdate_y_prioridades ... ok
+test ical::tests::importa_duracion_y_trunca_campos_largos ... ok
+test ical::tests::importa_variantes_de_fechas_estados_y_prioridades ... ok
 test ical::tests::importa_ics_de_google_con_rrule_exdate_y_tarea ... ok
+test ical::tests::rechaza_archivos_corruptos_y_calendarios_inexistentes ... ok
+test ical::tests::recurrencia_id_usa_la_zona_del_maestro ... ok
+test ical::tests::exporta_e_importa_round_trip ... ok
+test ical::tests::rechaza_duracion_invalida ... ok
+test ical::tests::reporta_elementos_invalidos_sin_abortar_el_archivo ... ok
+test ical::tests::una_excepcion_invalida_no_aborta_la_importacion ... ok
 
-test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 110 filtered out; finished in 0.09s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 110 filtered out; finished in 0.08s
 
      Running unittests src/main.rs (src-tauri/target/debug/build/tempora/2720e33feb17464b/out/tempora-2720e33feb17464b)
 

@@ -1,5 +1,5 @@
 == Portal de archivos y backup Flatpak ==
-fecha: 2026-12-12T12:09:54-07:00
+fecha: 2026-12-12T12:37:16-07:00
 
 == binario usa FileChooser ==
 org.freedesktop.portal.FileChooser

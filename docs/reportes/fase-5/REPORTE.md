@@ -2,7 +2,7 @@
 
 **Fecha:** 2026-12-12
 **Rama:** `fase/5-portabilidad`
-**Estado:** En revisión independiente; pendiente de veredicto final
+**Estado:** Aprobable; pendiente de aprobación del usuario
 **Alcance:** import/export `.ics`, backups automáticos y restauración, ajustes completos, i18n es/en, archivos vía portal en Flatpak y smoke del núcleo en Android.
 
 ## 1. Resumen
@@ -23,7 +23,7 @@ Los ajustes incorporan formato de hora 12/24 h, tema, idioma es/en, calendario p
 | i18n | Interfaz completa es/en con diccionario propio | Hecho |
 | Archivos | Diálogo del sistema vía `tauri-plugin-dialog` (portal XDG en Flatpak) | Hecho |
 | Android | Layout responsive, vista de agenda en móvil y smoke del núcleo | Hecho |
-| Pruebas | 122 Rust, 70 web y 7 E2E Playwright | Hecho |
+| Pruebas | 123 Rust, 70 web y 7 E2E Playwright | Hecho |
 | Builds | RPM, Flatpak y APK verificados | Hecho |
 
 ## 3. Modelo y reglas
@@ -52,11 +52,11 @@ Los ajustes incorporan formato de hora 12/24 h, tema, idioma es/en, calendario p
 
 | Suite | Resultado |
 |---|---|
-| `cargo test` | 122/122 |
+| `cargo test` | 123/123 |
 | `vitest run --coverage` | 70/70 |
 | Playwright E2E | 7/7 |
-| Cobertura Rust | 94,66 % líneas (ICS 90,44 %) |
-| Cobertura web | 84,06 % líneas, 76,55 % ramas |
+| Cobertura Rust | 94,64 % líneas (ICS 90,63 %) |
+| Cobertura web | 82,46 % líneas, 75,81 % ramas |
 | `tsc`, ESLint, Prettier, Clippy, fmt | Limpios |
 
 Casos cubiertos:
@@ -98,6 +98,7 @@ Casos cubiertos:
 | `evidencia/cobertura-rust.txt` | Cobertura Rust |
 | `evidencia/cobertura-web.txt` | Cobertura web |
 | `evidencia/apk-verificacion.txt` | Firma, SDK, ABI y SHA-256 |
+| `evidencia/e2e-verificacion.txt` | Salida de Playwright (7/7) |
 
 ## 8. Bugs conocidos y limitaciones
 
@@ -116,7 +117,23 @@ Casos cubiertos:
 
 ## 9. Revisión técnica independiente
 
-Pendiente de completar.
+Sin P0. La primera revisión encontró 4 P1 y varios P2; todos los bloqueos se corrigieron:
+
+| ID | Hallazgo | Resolución |
+|---|---|---|
+| P1-1 | Restaurar la copia más antigua la borraba al crear el `pre-restore` | El backup previo no rota; test con 7 copias + pre-restore. |
+| P1-2 | No se podía restaurar si la base no abría | `db_path` se conserva y la pantalla de error ofrece `RecoveryPanel`; restore funciona sin conexión viva. Test IPC con DB caída. |
+| P1-3 | Restauración no atómica y validación insuficiente | Copia a temporal, rename atómico, base anterior apartada con rollback, sidecars WAL/SHM/journal y validación de tablas requeridas. |
+| P1-4 | RECURRENCE-ID se calculaba en la zona de la excepción | Se resuelve con la zona del maestro; test México→Madrid. |
+| P2 | EXDATE locales reemplazadas al reimportar | Documentado como limitación aceptada. |
+| P2 | Campos largos o URL no http(s) descartaban el elemento | Título/descripción/ubicación se truncan; URL inválida se omite; test. |
+| P2 | `DURATION` no se importaba | Parser de días/horas/minutos; tests P3D, PT2H y PT1H30M. |
+| P2 | Import sin snapshot ni rollback | Backup `pre-import` antes de cada importación; reporte por elemento y dedupe idempotente. |
+| P2 | Suite web con 1 fallo dependiente del entorno | Test de onboarding fija UTC; 70/70. |
+| P3 | Escape/atajos de Ajustes, i18n de cabecera, conteo de importación, export atómico y errores de backup | Corregidos. |
+| Hito A | ICS Android sin prueba runtime | Import por archivo y export por share/clipboard/texto implementados; prueba runtime aceptada como pendiente F10 por el usuario. |
+
+**Veredicto final:** F5 aprobable con la salvedad aceptada de ICS Android en F10.
 
 ## 10. Checklist de aceptación
 
@@ -129,7 +146,7 @@ Pendiente de completar.
 - [x] ICS Android implementado; prueba runtime aceptada como pendiente F10
 - [x] Pruebas Rust, web y E2E en verde
 - [x] Builds Linux, Flatpak y APK finales
-- [ ] Revisión independiente
+- [x] Revisión independiente (sin P0/P1/P2 abiertos)
 - [ ] Aprobación explícita del usuario
 
 ## 11. Propuesta para F6

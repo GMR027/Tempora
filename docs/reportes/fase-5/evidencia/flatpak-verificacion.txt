@@ -10,7 +10,7 @@
 Tiempo de ejecución: org.gnome.Platform/aarch64/50
                 Sdk: org.gnome.Sdk/aarch64/50
 
-             Commit: 7ca3d8e3ab98cb80d9bd0387446ccacacc465a35a648ee240d0e2df165…
+             Commit: f5293c83655c20c0d81e4f44ec0ce9db06e84ab6336e8a4e337091a47b…
 
 == WebKit ==
 /usr/lib/aarch64-linux-gnu/libwebkit2gtk-4.1.so.0

@@ -1,14 +1,14 @@
 test service::tests::busqueda_omite_series_terminadas_fuera_del_rango ... ok
 
-test result: ok. 122 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.07s
+test result: ok. 123 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.09s
 
 Filename                      Regions    Missed Regions     Cover   Functions  Missed Functions  Executed       Lines      Missed Lines     Cover    Branches   Missed Branches     Cover
 -----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-backup.rs                         378                56    85.19%          46                 7    84.78%         317                46    85.49%           0                 0         -
+backup.rs                         384                59    84.64%          47                 7    85.11%         323                49    84.83%           0                 0         -
 commands.rs                       955                74    92.25%          77                11    85.71%         847                65    92.33%           0                 0         -
 db.rs                             529                15    97.16%          54                 0   100.00%         465                 2    99.57%           0                 0         -
-ical.rs                          1306               207    84.15%         106                22    79.25%        1057               101    90.44%           0                 0         -
+ical.rs                          1335               205    84.64%         108                22    79.63%        1078               101    90.63%           0                 0         -
 lib.rs                             55                38    30.91%           5                 3    40.00%          76                32    57.89%           0                 0         -
 service.rs                       4976               388    92.20%         282                12    95.74%        4320               132    96.94%           0                 0         -
 -----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-TOTAL                            8199               778    90.51%         570                55    90.35%        7082               378    94.66%           0                 0         -
+TOTAL                            8234               779    90.54%         573                55    90.40%        7109               381    94.64%           0                 0         -

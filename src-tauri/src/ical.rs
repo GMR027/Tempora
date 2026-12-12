@@ -579,7 +579,13 @@ pub fn import_ics(
                 (timezone, all_day != 0)
             }
         };
-        let occurrence = occurrence_key(&recurrence_id, master_timezone, master_all_day)?;
+        let occurrence = match occurrence_key(&recurrence_id, master_timezone, master_all_day) {
+            Ok(value) => value,
+            Err(error) => {
+                report.error(format!("excepción «{}»: {error}", parsed.input.title));
+                continue;
+            }
+        };
         parsed.input.calendar_id = calendar_id.to_string();
         parsed.input.rrule = None;
         if let Err(error) =
@@ -1234,6 +1240,27 @@ mod tests {
             .expect("excepción");
         assert_eq!(madrid.start_local, "2026-12-15T17:00:00");
         assert_eq!(madrid.occurrence_id, "2026-12-15T10:00:00");
+    }
+
+    #[test]
+    fn una_excepcion_invalida_no_aborta_la_importacion() {
+        let mut conn = onboarded();
+        let calendar = calendar_id(&conn);
+        let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:serie-valida\r\nDTSTART;TZID=America/Mexico_City:20261214T100000\r\nDTEND;TZID=America/Mexico_City:20261214T110000\r\nSUMMARY:Serie\r\nRRULE:FREQ=DAILY;COUNT=2\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:serie-valida\r\nRECURRENCE-ID;TZID=Marte/Olympus:20261215T100000\r\nDTSTART;TZID=America/Mexico_City:20261215T120000\r\nDTEND;TZID=America/Mexico_City:20261215T130000\r\nSUMMARY:Excepción mala\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:evento-valido\r\nDTSTART:20261216T160000Z\r\nDTEND:20261216T170000Z\r\nSUMMARY:Válido\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+        let report =
+            import_ics(&mut conn, ics, &calendar, "America/Mexico_City").expect("importar");
+        assert_eq!(report.events_created, 2);
+        assert_eq!(report.skipped, 1);
+        assert!(report.errors[0].contains("excepción"));
+        let events = service::list_events(
+            &conn,
+            "2026-12-01T00:00:00Z",
+            "2027-01-01T00:00:00Z",
+            "America/Mexico_City",
+        )
+        .expect("eventos");
+        assert!(events.iter().any(|event| event.title == "Válido"));
     }
 
     #[test]
