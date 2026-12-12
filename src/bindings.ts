@@ -159,6 +159,12 @@ export type Event_Deserialize = {
 	allDay: boolean,
 	timezone: string,
 	status: string,
+	/**  Datos del evento maestro, para editar «todas» desde una instancia. */
+	seriesCalendarId: string,
+	seriesTimezone: string,
+	seriesAllDay: boolean,
+	seriesStartLocal: string,
+	seriesEndLocal: string,
 };
 
 export type Event_Serialize = {
@@ -182,6 +188,12 @@ export type Event_Serialize = {
 	allDay: boolean,
 	timezone: string,
 	status: string,
+	/**  Datos del evento maestro, para editar «todas» desde una instancia. */
+	seriesCalendarId: string,
+	seriesTimezone: string,
+	seriesAllDay: boolean,
+	seriesStartLocal: string,
+	seriesEndLocal: string,
 };
 
 export type Settings = {

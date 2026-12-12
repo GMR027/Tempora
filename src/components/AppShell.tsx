@@ -300,9 +300,7 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
       <header className="flex items-baseline justify-between border-b border-neutral-800 px-6 py-4">
         <div>
           <h1 className="text-xl font-semibold">Tempora</h1>
-          <p className="text-xs tracking-widest text-neutral-500 uppercase">
-            F3 · Recurrencia
-          </p>
+          <p className="text-xs tracking-widest text-neutral-500 uppercase">F3 · Recurrencia</p>
         </div>
         <div className="flex items-center gap-3">
           <p className="hidden text-xs text-neutral-500 sm:block">

@@ -139,14 +139,15 @@ function installTauriMock() {
           const count = daily ? 5 : weekly ? 4 : 1;
           const stepDays = weekly ? 7 : 1;
           const base = new Date(input.start);
+          const masterId = nextId("ev");
           let first: EventRow | null = null;
 
           for (let index = 0; index < count; index += 1) {
             const startDate = new Date(base.getTime() + index * stepDays * 86400000);
             const endDate = new Date(startDate.getTime() + 60 * 60 * 1000);
             const event: EventRow = {
-              id: nextId("ev"),
-              occurrenceId: localDateTime(startDate),
+              id: masterId,
+              occurrenceId: count > 1 ? localDateTime(startDate) : "",
               recurring: Boolean(input.rrule),
               rrule: input.rrule ?? null,
               calendarId: input.calendarId,
@@ -167,15 +168,35 @@ function installTauriMock() {
           }
           return first as EventRow;
         }
-        case "update_event": {
+        case "update_event_occurrence": {
           const input = args.input as Partial<EventRow>;
-          const event = state.events.find((item) => item.id === args.id);
-          if (!event) throw { code: "not_found", message: "evento no existe" };
+          const event = state.events.find(
+            (item) => item.id === args.id && item.occurrenceId === args.occurrenceId,
+          );
+          if (!event) throw { code: "not_found", message: "ocurrencia no existe" };
           Object.assign(event, input, {
             startLocal: input.start ?? event.startLocal,
             endLocal: input.end ?? event.endLocal,
           });
           return event;
+        }
+        case "delete_event_occurrence": {
+          state.events = state.events.filter(
+            (item) => !(item.id === args.id && item.occurrenceId === args.occurrenceId),
+          );
+          return null;
+        }
+        case "update_event": {
+          const input = args.input as Partial<EventRow>;
+          const matches = state.events.filter((item) => item.id === args.id);
+          if (matches.length === 0) throw { code: "not_found", message: "evento no existe" };
+          for (const event of matches) {
+            Object.assign(event, input, {
+              startLocal: input.start ?? event.startLocal,
+              endLocal: input.end ?? event.endLocal,
+            });
+          }
+          return matches[0];
         }
         case "delete_event":
           state.events = state.events.filter((item) => item.id !== args.id);
@@ -209,6 +230,25 @@ test("onboarding, evento y visibilidad con FullCalendar real", async ({ page }) 
   await page.getByRole("tab", { name: /mes/i }).click();
   await page.getByRole("checkbox", { name: "Mostrar Personal" }).click();
   await expect(page.getByText("Cita E2E")).toHaveCount(0);
+});
+
+test("edita una sola ocurrencia de una serie", async ({ page }) => {
+  await page.addInitScript(installTauriMock);
+  await page.goto("/");
+
+  await page.getByRole("button", { name: "Empezar" }).click();
+  await page.getByRole("button", { name: "Nuevo evento" }).click();
+  await page.getByLabel("Título").fill("Serie única");
+  await page.getByLabel("Recurrencia").selectOption("DAILY");
+  await page.getByRole("button", { name: "Guardar evento" }).click();
+
+  await page.getByText("Serie única").first().click();
+  expect(await page.getByRole("dialog", { name: "Editar evento" })).toBeVisible();
+  await page.getByLabel("Título").fill("Excepción única");
+  await page.getByRole("button", { name: "Guardar evento" }).click();
+
+  await expect(page.getByText("Excepción única")).toBeVisible();
+  expect(await page.getByText("Serie única").count()).toBeGreaterThan(0);
 });
 
 test("crea una serie diaria y la muestra en el calendario", async ({ page }) => {

@@ -33,7 +33,6 @@ const RECURRENCE_OPTIONS = [
   { value: "WEEKLY", label: "Semanal" },
   { value: "MONTHLY", label: "Mensual" },
   { value: "YEARLY", label: "Anual" },
-  { value: "__custom", label: "Personalizada" },
 ] as const;
 
 function presetFromRrule(rrule: string | null | undefined): string {
@@ -92,10 +91,39 @@ export default function EventEditor({
   const [timezone, setTimezone] = useState(event?.timezone ?? defaultTimezone);
   const [status, setStatus] = useState(event?.status ?? "confirmed");
   const [recurrence, setRecurrence] = useState(() => presetFromRrule(event?.rrule));
-  const [scope, setScope] = useState<"this" | "all">("all");
+  const [scope, setScope] = useState<"this" | "all">(
+    event?.recurring && mode === "edit" ? "this" : "all",
+  );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+
+  function applyScope(next: "this" | "all") {
+    setScope(next);
+    if (!event?.recurring || mode !== "edit") {
+      return;
+    }
+
+    if (next === "all") {
+      setCalendarId(event.seriesCalendarId);
+      setTimezone(event.seriesTimezone);
+      setAllDay(event.seriesAllDay);
+      setStart(
+        event.seriesAllDay
+          ? event.seriesStartLocal.slice(0, 10)
+          : event.seriesStartLocal.slice(0, 16),
+      );
+      setEnd(
+        event.seriesAllDay ? event.seriesEndLocal.slice(0, 10) : event.seriesEndLocal.slice(0, 16),
+      );
+    } else {
+      setCalendarId(event.calendarId);
+      setTimezone(event.timezone);
+      setAllDay(event.allDay);
+      setStart(event.allDay ? event.startLocal.slice(0, 10) : event.startLocal.slice(0, 16));
+      setEnd(event.allDay ? event.endLocal.slice(0, 10) : event.endLocal.slice(0, 16));
+    }
+  }
 
   function toggleAllDay(checked: boolean) {
     setAllDay(checked);
@@ -246,6 +274,7 @@ export default function EventEditor({
                   {option.label}
                 </option>
               ))}
+              {recurrence === "__custom" ? <option value="__custom">Personalizada</option> : null}
             </select>
           </label>
 
@@ -256,7 +285,7 @@ export default function EventEditor({
                 <input
                   checked={scope === "this"}
                   name="scope"
-                  onChange={() => setScope("this")}
+                  onChange={() => applyScope("this")}
                   type="radio"
                 />
                 Solo esta vez
@@ -265,7 +294,7 @@ export default function EventEditor({
                 <input
                   checked={scope === "all"}
                   name="scope"
-                  onChange={() => setScope("all")}
+                  onChange={() => applyScope("all")}
                   type="radio"
                 />
                 Todas las ocurrencias
@@ -384,7 +413,7 @@ export default function EventEditor({
           {onDelete ? (
             confirmDelete ? (
               <span className="ml-auto flex items-center gap-2 text-xs">
-                ¿Eliminar evento?
+                ¿Eliminar {scope === "this" ? "esta ocurrencia" : "toda la serie"}?
                 <button
                   className="rounded bg-red-700 px-3 py-1.5 text-white"
                   disabled={busy}

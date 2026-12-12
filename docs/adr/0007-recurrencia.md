@@ -20,7 +20,8 @@ Los eventos recurrentes deben seguir el estándar iCalendar (RFC 5545) y convivi
 
 ## Política DST
 
-- Hora inexistente (hueco de primavera): error de validación; no se inventa una hora.
+- Al crear o editar un evento único, una hora inexistente (hueco de primavera) se rechaza.
+- En una serie, el motor RRULE puede desplazar una ocurrencia cuya hora de inicio cae en el hueco al siguiente instante válido; el fin se recalcula con la duración real para no romper la consulta.
 - Hora ambigua (otoño): se elige la primera ocurrencia.
 - La expansión conserva la hora local; los instantes UTC pueden cambiar de offset.
 

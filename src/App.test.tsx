@@ -92,7 +92,7 @@ const onboarding: Bootstrap = {
 
 const series: CalendarEvent = {
   id: "e-series",
-  occurrenceId: "2026-12-14T09:00:00",
+  occurrenceId: "2026-12-21T09:00:00",
   recurring: true,
   rrule: "FREQ=DAILY;COUNT=3",
   calendarId: "c-personal",
@@ -100,13 +100,18 @@ const series: CalendarEvent = {
   description: "",
   location: "",
   url: "",
-  start: "2026-12-14T15:00:00Z",
-  end: "2026-12-14T16:00:00Z",
-  startLocal: "2026-12-14T09:00:00",
-  endLocal: "2026-12-14T10:00:00",
+  start: "2026-12-21T15:00:00Z",
+  end: "2026-12-21T16:00:00Z",
+  startLocal: "2026-12-21T09:00:00",
+  endLocal: "2026-12-21T10:00:00",
   allDay: false,
   timezone: "America/Mexico_City",
   status: "confirmed",
+  seriesCalendarId: "c-personal",
+  seriesTimezone: "America/Mexico_City",
+  seriesAllDay: false,
+  seriesStartLocal: "2026-12-14T09:00:00",
+  seriesEndLocal: "2026-12-14T10:00:00",
 };
 
 const meeting: CalendarEvent = {
@@ -126,6 +131,11 @@ const meeting: CalendarEvent = {
   allDay: false,
   timezone: "America/Mexico_City",
   status: "confirmed",
+  seriesCalendarId: "c-personal",
+  seriesTimezone: "America/Mexico_City",
+  seriesAllDay: false,
+  seriesStartLocal: "2026-12-14T09:00:00",
+  seriesEndLocal: "2026-12-14T10:00:00",
 };
 
 function renderApp() {
@@ -391,9 +401,40 @@ describe("App F1", () => {
     await waitFor(() => {
       expect(api.updateEventOccurrence).toHaveBeenCalledWith(
         "e-series",
-        "2026-12-14T09:00:00",
+        "2026-12-21T09:00:00",
         expect.objectContaining({
           title: "Serie editada",
+          rrule: "FREQ=DAILY;COUNT=3",
+        }),
+      );
+    });
+  });
+
+  it("edita todas las ocurrencias usando el inicio de la serie", async () => {
+    api.listEvents.mockResolvedValue([series]);
+    const user = userEvent.setup();
+
+    renderApp();
+
+    await user.click(await screen.findByRole("button", { name: "Cargar rango" }));
+    await user.click(await screen.findByRole("button", { name: "Serie" }));
+
+    await user.click(screen.getByRole("radio", { name: "Todas las ocurrencias" }));
+    const start = screen.getByLabelText("Inicio");
+    expect(start).toHaveValue("2026-12-14T09:00");
+
+    const title = screen.getByLabelText("Título");
+    await user.clear(title);
+    await user.type(title, "Serie global");
+    await user.click(screen.getByRole("button", { name: "Guardar evento" }));
+
+    await waitFor(() => {
+      expect(api.updateEvent).toHaveBeenCalledWith(
+        "e-series",
+        expect.objectContaining({
+          title: "Serie global",
+          start: "2026-12-14T09:00",
+          end: "2026-12-14T10:00",
           rrule: "FREQ=DAILY;COUNT=3",
         }),
       );
@@ -413,7 +454,7 @@ describe("App F1", () => {
     await user.click(screen.getByRole("button", { name: "Sí" }));
 
     await waitFor(() => {
-      expect(api.deleteEventOccurrence).toHaveBeenCalledWith("e-series", "2026-12-14T09:00:00");
+      expect(api.deleteEventOccurrence).toHaveBeenCalledWith("e-series", "2026-12-21T09:00:00");
     });
   });
 

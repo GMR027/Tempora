@@ -1,0 +1,16 @@
+== Flatpak F3 ==
+                 ID: io.github.gmr027.tempora
+         Referencia: app/io.github.gmr027.tempora/aarch64/master
+       Arquitectura: aarch64
+               Rama: master
+             Origen: tempora-origin
+          Colección: 
+        Instalación: user
+          Instalada: 10.1 MB
+Tiempo de ejecución: org.gnome.Platform/aarch64/50
+                Sdk: org.gnome.Sdk/aarch64/50
+
+             Commit: ad7eed7b1aba8bd44a0b27c52c6306730c0cfd4ec57267accb0f1489fa…
+
+== WebKit ==
+/usr/lib/aarch64-linux-gnu/libwebkit2gtk-4.1.so.0

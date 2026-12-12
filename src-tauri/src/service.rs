@@ -444,7 +444,13 @@ pub fn delete_calendar(conn: &mut Connection, id: &str) -> Result<(), ServiceErr
         [id],
         |row| row.get(0),
     )?;
-    if events > 0 {
+    let overrides: i64 = tx.query_row(
+        "SELECT count(*) FROM event_overrides
+         WHERE calendar_id = ?1 AND deleted_at IS NULL",
+        [id],
+        |row| row.get(0),
+    )?;
+    if events > 0 || overrides > 0 {
         return Err(ServiceError::CalendarHasEvents);
     }
 
@@ -597,6 +603,18 @@ fn to_rrule_tz(timezone: Tz, local: NaiveDateTime) -> Option<DateTime<rrule::Tz>
     }
 }
 
+fn recurrence_for_event(
+    value: Option<&str>,
+    timezone: Tz,
+    local_start: NaiveDateTime,
+) -> Result<Option<String>, ServiceError> {
+    let Some(raw) = value.map(str::trim).filter(|text| !text.is_empty()) else {
+        return Ok(None);
+    };
+    let dt_start = to_rrule_tz(timezone, local_start).ok_or(ServiceError::InvalidEventTime)?;
+    validate_recurrence(Some(raw), dt_start)
+}
+
 fn validate_recurrence(
     value: Option<&str>,
     dt_start: DateTime<rrule::Tz>,
@@ -619,19 +637,67 @@ fn validate_recurrence(
     }
 
     let mut has_frequency = false;
+    let mut has_count = false;
+    let mut has_until = false;
+
     for part in normalized.split(';') {
-        if let Some(frequency) = part.strip_prefix("FREQ=") {
-            has_frequency = true;
-            if !matches!(frequency, "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY") {
+        let Some((key, value)) = part.split_once('=') else {
+            return Err(ServiceError::InvalidRecurrence(format!(
+                "parte inválida: {part}"
+            )));
+        };
+
+        match key {
+            "FREQ" => {
+                has_frequency = true;
+                if !matches!(value, "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY") {
+                    return Err(ServiceError::InvalidRecurrence(format!(
+                        "frecuencia no soportada: {value}"
+                    )));
+                }
+            }
+            "COUNT" => {
+                has_count = true;
+                let count: i64 = value.parse().map_err(|_| {
+                    ServiceError::InvalidRecurrence("COUNT debe ser un entero".into())
+                })?;
+                if !(1..=10_000).contains(&count) {
+                    return Err(ServiceError::InvalidRecurrence(
+                        "COUNT debe estar entre 1 y 10000".into(),
+                    ));
+                }
+            }
+            "UNTIL" => has_until = true,
+            "INTERVAL" => {
+                let interval: i64 = value.parse().map_err(|_| {
+                    ServiceError::InvalidRecurrence("INTERVAL debe ser un entero".into())
+                })?;
+                if !(1..=100).contains(&interval) {
+                    return Err(ServiceError::InvalidRecurrence(
+                        "INTERVAL debe estar entre 1 y 100".into(),
+                    ));
+                }
+            }
+            "BYMONTHDAY" | "BYYEARDAY" | "BYWEEKNO" | "BYSETPOS"
+                if value.split(',').any(|item| item == "0") =>
+            {
                 return Err(ServiceError::InvalidRecurrence(format!(
-                    "frecuencia no soportada: {frequency}"
+                    "{key}=0 no es válido"
                 )));
             }
+            "BYMONTHDAY" | "BYYEARDAY" | "BYWEEKNO" | "BYSETPOS" => {}
+            _ => {}
         }
     }
+
     if !has_frequency {
         return Err(ServiceError::InvalidRecurrence(
             "falta la frecuencia".into(),
+        ));
+    }
+    if has_count && has_until {
+        return Err(ServiceError::InvalidRecurrence(
+            "COUNT y UNTIL son mutuamente excluyentes".into(),
         ));
     }
 
@@ -735,8 +801,7 @@ fn normalize_event(
         let end_dt = end
             .and_hms_opt(0, 0, 0)
             .ok_or(ServiceError::InvalidEventTime)?;
-        let rrule_start = to_rrule_tz(timezone, start_dt).ok_or(ServiceError::InvalidEventTime)?;
-        let rrule = validate_recurrence(input.rrule.as_deref(), rrule_start)?;
+        let rrule = recurrence_for_event(input.rrule.as_deref(), timezone, start_dt)?;
 
         return Ok(StoredEvent {
             rrule,
@@ -765,8 +830,7 @@ fn normalize_event(
     if end_utc <= start_utc {
         return Err(ServiceError::InvalidEventTime);
     }
-    let rrule_start = to_rrule_tz(timezone, start_local).ok_or(ServiceError::InvalidEventTime)?;
-    let rrule = validate_recurrence(input.rrule.as_deref(), rrule_start)?;
+    let rrule = recurrence_for_event(input.rrule.as_deref(), timezone, start_local)?;
 
     Ok(StoredEvent {
         rrule,
@@ -790,6 +854,8 @@ fn row_to_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<Event> {
     let end_utc: String = row.get(7)?;
     let start_local: String = row.get(8)?;
     let end_local: String = row.get(9)?;
+    let timezone: String = row.get(11)?;
+    let calendar_id: String = row.get(1)?;
     let rrule: Option<String> = row.get(13)?;
 
     Ok(Event {
@@ -797,7 +863,7 @@ fn row_to_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<Event> {
         occurrence_id: String::new(),
         recurring: rrule.is_some(),
         rrule,
-        calendar_id: row.get(1)?,
+        calendar_id: calendar_id.clone(),
         title: row.get(2)?,
         description: row.get(3)?,
         location: row.get(4)?,
@@ -808,11 +874,16 @@ fn row_to_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<Event> {
             start_utc
         },
         end: if all_day { end_local.clone() } else { end_utc },
-        start_local,
-        end_local,
+        start_local: start_local.clone(),
+        end_local: end_local.clone(),
         all_day,
-        timezone: row.get(11)?,
+        timezone: timezone.clone(),
         status: row.get(12)?,
+        series_calendar_id: calendar_id,
+        series_timezone: timezone,
+        series_all_day: all_day,
+        series_start_local: start_local,
+        series_end_local: end_local,
     })
 }
 
@@ -892,7 +963,15 @@ pub fn list_events(
     for master in recurring {
         let exdates = load_exdates(conn, &user_id, &master.id)?;
         let overrides = load_overrides(conn, &user_id, &master)?;
-        events.extend(expand_recurring(&master, start, end, &exdates, &overrides)?);
+        events.extend(expand_recurring(
+            &master,
+            start,
+            end,
+            &start_date,
+            &end_date,
+            &exdates,
+            &overrides,
+        )?);
     }
 
     events.sort_by(|left, right| {
@@ -956,6 +1035,11 @@ fn load_overrides(
                 all_day: row.get::<_, i64>(10)? != 0,
                 timezone: row.get(11)?,
                 status: row.get(12)?,
+                series_calendar_id: master.series_calendar_id.clone(),
+                series_timezone: master.series_timezone.clone(),
+                series_all_day: master.series_all_day,
+                series_start_local: master.series_start_local.clone(),
+                series_end_local: master.series_end_local.clone(),
             },
         ))
     })?;
@@ -978,10 +1062,28 @@ fn event_bounds(event: &Event) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
     }
 }
 
+fn event_overlaps(
+    event: &Event,
+    range_start: DateTime<Utc>,
+    range_end: DateTime<Utc>,
+    range_start_date: &str,
+    range_end_date: &str,
+) -> bool {
+    if event.all_day {
+        event.start_local.as_str() < range_end_date && event.end_local.as_str() > range_start_date
+    } else {
+        event_bounds(event)
+            .map(|(start, end)| start < range_end && end > range_start)
+            .unwrap_or(false)
+    }
+}
+
 fn expand_recurring(
     master: &Event,
     range_start: DateTime<Utc>,
     range_end: DateTime<Utc>,
+    range_start_date: &str,
+    range_end_date: &str,
     exdates: &std::collections::HashSet<String>,
     overrides: &std::collections::HashMap<String, Event>,
 ) -> Result<Vec<Event>, ServiceError> {
@@ -1006,6 +1108,17 @@ fn expand_recurring(
     };
     let duration = end_local - start_local;
     let duration_days = duration.num_days().max(0) + 1;
+    let base_duration_utc = if master.all_day {
+        chrono::Duration::zero()
+    } else {
+        let base_start = DateTime::parse_from_rfc3339(&master.start)
+            .map_err(|_| ServiceError::InvalidEventTime)?
+            .with_timezone(&Utc);
+        let base_end = DateTime::parse_from_rfc3339(&master.end)
+            .map_err(|_| ServiceError::InvalidEventTime)?
+            .with_timezone(&Utc);
+        base_end - base_start
+    };
 
     let dt_start = to_rrule_tz(timezone, start_local).ok_or(ServiceError::InvalidEventTime)?;
     let rule_text = master
@@ -1022,9 +1135,11 @@ fn expand_recurring(
     let padding = chrono::Duration::days(duration_days);
     let rule_timezone: rrule::Tz = timezone.into();
     let search_start = range_start.with_timezone(&rule_timezone) - padding;
+    let search_end = range_end.with_timezone(&rule_timezone) + padding;
     let result = RRuleSet::new(dt_start)
         .rrule(validated)
         .after(search_start)
+        .before(search_end)
         .all(MAX_OCCURRENCES);
 
     let mut output = Vec::new();
@@ -1066,9 +1181,14 @@ fn expand_recurring(
                 )
             } else {
                 let occurrence_end = local + duration;
-                let start_utc = to_utc(timezone, local).ok_or(ServiceError::InvalidEventTime)?;
+                let Some(start_utc) = to_utc(timezone, local) else {
+                    // La hora de inicio cae en un hueco de DST: se omite esta
+                    // ocurrencia en lugar de romper toda la consulta.
+                    continue;
+                };
+                // Si el fin cae en el hueco, se conserva la duración real.
                 let end_utc =
-                    to_utc(timezone, occurrence_end).ok_or(ServiceError::InvalidEventTime)?;
+                    to_utc(timezone, occurrence_end).unwrap_or(start_utc + base_duration_utc);
                 (
                     format_utc(start_utc),
                     format_utc(end_utc),
@@ -1102,13 +1222,21 @@ fn expand_recurring(
                 all_day: master.all_day,
                 timezone: master.timezone.clone(),
                 status: master.status.clone(),
+                series_calendar_id: master.series_calendar_id.clone(),
+                series_timezone: master.series_timezone.clone(),
+                series_all_day: master.series_all_day,
+                series_start_local: master.series_start_local.clone(),
+                series_end_local: master.series_end_local.clone(),
             }
         };
 
-        if let Some((start, end)) = event_bounds(&event)
-            && start < range_end
-            && end > range_start
-        {
+        if event_overlaps(
+            &event,
+            range_start,
+            range_end,
+            range_start_date,
+            range_end_date,
+        ) {
             output.push(event);
         }
     }
@@ -1119,10 +1247,13 @@ fn expand_recurring(
         if generated.contains(key) || exdates.contains(key) {
             continue;
         }
-        if let Some((start, end)) = event_bounds(override_event)
-            && start < range_end
-            && end > range_start
-        {
+        if event_overlaps(
+            override_event,
+            range_start,
+            range_end,
+            range_start_date,
+            range_end_date,
+        ) {
             let mut value = override_event.clone();
             value.occurrence_id = key.clone();
             value.recurring = true;
@@ -1245,17 +1376,16 @@ pub fn update_event(
 }
 
 fn stored_to_event(
-    master_id: &str,
+    master: &Event,
     occurrence_id: &str,
     calendar_id: &str,
-    rrule: Option<String>,
     stored: StoredEvent,
 ) -> Event {
     Event {
-        id: master_id.to_string(),
+        id: master.id.clone(),
         occurrence_id: occurrence_id.to_string(),
-        recurring: rrule.is_some(),
-        rrule,
+        recurring: master.recurring,
+        rrule: master.rrule.clone(),
         calendar_id: calendar_id.to_string(),
         title: stored.title,
         description: stored.description,
@@ -1276,7 +1406,67 @@ fn stored_to_event(
         all_day: stored.all_day,
         timezone: stored.timezone,
         status: stored.status,
+        series_calendar_id: master.series_calendar_id.clone(),
+        series_timezone: master.series_timezone.clone(),
+        series_all_day: master.series_all_day,
+        series_start_local: master.series_start_local.clone(),
+        series_end_local: master.series_end_local.clone(),
     }
+}
+
+fn occurrence_exists(master: &Event, occurrence_id: &str) -> bool {
+    let timezone: Tz = match master.timezone.parse() {
+        Ok(value) => value,
+        Err(_) => return false,
+    };
+    let local = if master.all_day {
+        match parse_date(occurrence_id) {
+            Ok(date) => match date.and_hms_opt(0, 0, 0) {
+                Some(value) => value,
+                None => return false,
+            },
+            Err(_) => return false,
+        }
+    } else {
+        match parse_local_datetime(occurrence_id) {
+            Ok(value) => value,
+            Err(_) => return false,
+        }
+    };
+
+    let search_start = match to_utc(timezone, local - chrono::Duration::days(1)) {
+        Some(value) => value,
+        None => return false,
+    };
+    let search_end = match to_utc(timezone, local + chrono::Duration::days(2)) {
+        Some(value) => value,
+        None => return false,
+    };
+
+    let search_start_date = (local - chrono::Duration::days(1))
+        .date()
+        .format("%Y-%m-%d")
+        .to_string();
+    let search_end_date = (local + chrono::Duration::days(2))
+        .date()
+        .format("%Y-%m-%d")
+        .to_string();
+
+    expand_recurring(
+        master,
+        search_start,
+        search_end,
+        &search_start_date,
+        &search_end_date,
+        &std::collections::HashSet::new(),
+        &std::collections::HashMap::new(),
+    )
+    .map(|events| {
+        events
+            .iter()
+            .any(|event| event.occurrence_id == occurrence_id)
+    })
+    .unwrap_or(false)
 }
 
 pub fn update_event_occurrence(
@@ -1292,11 +1482,15 @@ pub fn update_event_occurrence(
 
     let user_id = local_user_id(conn)?.ok_or(ServiceError::NotOnboarded)?;
     let master = get_event(conn, event_id)?.ok_or(ServiceError::EventNotFound)?;
-    if !master.recurring {
+    if !master.recurring || !occurrence_exists(&master, occurrence_id) {
         return Err(ServiceError::InvalidOccurrence);
     }
 
-    let stored = normalize_event(conn, &user_id, input)?;
+    // Una excepción no modifica la regla: no se valida el RRULE del maestro
+    // contra la nueva fecha de la instancia (rompería UNTIL/COUNT).
+    let mut override_input = input.clone();
+    override_input.rrule = None;
+    let stored = normalize_event(conn, &user_id, &override_input)?;
     let timestamp = now();
     let override_id = Uuid::now_v7().to_string();
 
@@ -1350,10 +1544,9 @@ pub fn update_event_occurrence(
     tx.commit()?;
 
     Ok(stored_to_event(
-        event_id,
+        &master,
         occurrence_id,
         &input.calendar_id,
-        master.rrule,
         stored,
     ))
 }
@@ -1370,7 +1563,7 @@ pub fn delete_event_occurrence(
 
     let user_id = local_user_id(conn)?.ok_or(ServiceError::NotOnboarded)?;
     let master = get_event(conn, event_id)?.ok_or(ServiceError::EventNotFound)?;
-    if !master.recurring {
+    if !master.recurring || !occurrence_exists(&master, occurrence_id) {
         return Err(ServiceError::InvalidOccurrence);
     }
 
@@ -1392,10 +1585,11 @@ pub fn delete_event_occurrence(
     Ok(())
 }
 
-pub fn delete_event(conn: &Connection, id: &str) -> Result<(), ServiceError> {
+pub fn delete_event(conn: &mut Connection, id: &str) -> Result<(), ServiceError> {
     let user_id = local_user_id(conn)?.ok_or(ServiceError::NotOnboarded)?;
     let timestamp = now();
-    let updated = conn.execute(
+    let tx = conn.transaction()?;
+    let updated = tx.execute(
         "UPDATE events
          SET deleted_at = ?2, revision = revision + 1, updated_at = ?2
          WHERE id = ?1 AND user_id = ?3 AND deleted_at IS NULL",
@@ -1404,6 +1598,14 @@ pub fn delete_event(conn: &Connection, id: &str) -> Result<(), ServiceError> {
     if updated == 0 {
         return Err(ServiceError::EventNotFound);
     }
+    tx.execute(
+        "UPDATE event_overrides
+         SET deleted_at = ?2, revision = revision + 1, updated_at = ?2
+         WHERE event_id = ?1 AND deleted_at IS NULL",
+        params![id, timestamp],
+    )?;
+    tx.execute("DELETE FROM event_exdates WHERE event_id = ?1", [id])?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -2036,7 +2238,7 @@ mod tests {
             .expect("revisión");
         assert_eq!(revision, 2);
 
-        delete_event(&conn, &event.id).expect("eliminar");
+        delete_event(&mut conn, &event.id).expect("eliminar");
         let (start, end) = december_range();
         assert!(
             list_events(&conn, start, end, "America/Mexico_City")
@@ -2044,7 +2246,7 @@ mod tests {
                 .is_empty()
         );
         assert!(matches!(
-            delete_event(&conn, &event.id),
+            delete_event(&mut conn, &event.id),
             Err(ServiceError::EventNotFound)
         ));
     }
@@ -2101,7 +2303,7 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_ne!(events[0].id, "ev-ajeno");
         assert!(matches!(
-            delete_event(&conn, "ev-ajeno"),
+            delete_event(&mut conn, "ev-ajeno"),
             Err(ServiceError::EventNotFound)
         ));
     }
@@ -2320,6 +2522,32 @@ mod tests {
                 .iter()
                 .any(|event| event.start_local == "2026-12-15T09:00:00")
         );
+    }
+
+    #[test]
+    fn rechaza_ocurrencias_que_no_pertenecen_a_la_regla() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let master = create_event(
+            &mut conn,
+            &recurring_input(
+                &calendar.id,
+                "2026-12-14T09:00",
+                "2026-12-14T10:00",
+                "FREQ=WEEKLY;COUNT=2",
+            ),
+        )
+        .expect("crear");
+
+        let input = event_input(&calendar.id);
+        assert!(matches!(
+            update_event_occurrence(&mut conn, &master.id, "2026-12-15T09:00:00", &input),
+            Err(ServiceError::InvalidOccurrence)
+        ));
+        assert!(matches!(
+            delete_event_occurrence(&mut conn, &master.id, "2026-12-15T09:00:00"),
+            Err(ServiceError::InvalidOccurrence)
+        ));
     }
 
     #[test]
@@ -2666,6 +2894,200 @@ mod tests {
             prop_assert_eq!(unique.len() as u32, count);
             prop_assert!(events.windows(2).all(|pair| pair[0].start_local <= pair[1].start_local));
         }
+    }
+
+    #[test]
+    fn serie_cruza_el_cambio_de_otono() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let mut input = recurring_input(
+            &calendar.id,
+            "2026-10-25T01:30",
+            "2026-10-25T02:30",
+            "FREQ=WEEKLY;COUNT=2",
+        );
+        input.timezone = "America/New_York".into();
+        create_event(&mut conn, &input).expect("crear");
+
+        let (start, end) = range_for("2026-10-01T00:00:00Z", "2026-11-30T00:00:00Z");
+        let events = list_events(&conn, &start, &end, "America/New_York").expect("listar");
+        assert_eq!(events.len(), 2);
+        assert!(
+            events
+                .iter()
+                .all(|event| event.start_local.ends_with("T01:30:00"))
+        );
+        assert_eq!(events[1].start, "2026-11-01T05:30:00Z");
+    }
+
+    #[test]
+    fn fin_de_ocurrencia_en_hueco_dst_no_rompe_la_consulta() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let mut input = recurring_input(
+            &calendar.id,
+            "2026-03-01T01:30",
+            "2026-03-01T02:30",
+            "FREQ=WEEKLY;COUNT=2",
+        );
+        input.timezone = "America/New_York".into();
+        create_event(&mut conn, &input).expect("crear");
+
+        let (start, end) = range_for("2026-03-01T00:00:00Z", "2026-04-01T00:00:00Z");
+        let events = list_events(&conn, &start, &end, "America/New_York").expect("listar");
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[1].start_local, "2026-03-08T01:30:00");
+        assert_eq!(events[1].start, "2026-03-08T06:30:00Z");
+        // El fin local 02:30 no existe; se conserva la duración real.
+        assert_eq!(events[1].end, "2026-03-08T07:30:00Z");
+    }
+
+    #[test]
+    fn mover_ultima_ocurrencia_con_until() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let master = create_event(
+            &mut conn,
+            &recurring_input(
+                &calendar.id,
+                "2026-12-14T09:00",
+                "2026-12-14T10:00",
+                "FREQ=DAILY;UNTIL=20261216T235959Z",
+            ),
+        )
+        .expect("crear");
+
+        let (start, end) = range_for("2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z");
+        let events = list_events(&conn, &start, &end, "America/Mexico_City").expect("listar");
+        let last = events.last().expect("última");
+        assert_eq!(last.occurrence_id, "2026-12-16T09:00:00");
+
+        let mut input = event_input(&calendar.id);
+        input.title = "Última movida".into();
+        input.start = "2026-12-17T09:00".into();
+        input.end = "2026-12-17T10:00".into();
+        let updated = update_event_occurrence(&mut conn, &master.id, &last.occurrence_id, &input)
+            .expect("mover");
+        assert_eq!(updated.title, "Última movida");
+    }
+
+    #[test]
+    fn evento_de_todo_el_dia_en_medianoche_inexistente() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let mut input = event_input(&calendar.id);
+        input.all_day = true;
+        input.start = "2026-09-06".into();
+        input.end = "2026-09-07".into();
+        input.timezone = "America/Santiago".into();
+
+        create_event(&mut conn, &input).expect("crear todo el día");
+    }
+
+    #[test]
+    fn serie_de_todo_el_dia_se_filtra_por_fecha_local() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let mut input = recurring_input(
+            &calendar.id,
+            "2026-12-17",
+            "2026-12-18",
+            "FREQ=DAILY;COUNT=2",
+        );
+        input.all_day = true;
+        create_event(&mut conn, &input).expect("crear");
+
+        let previous = list_events(
+            &conn,
+            "2026-12-16T06:00:00Z",
+            "2026-12-17T06:00:00Z",
+            "America/Mexico_City",
+        )
+        .expect("día anterior");
+        assert!(previous.is_empty());
+
+        let current = list_events(
+            &conn,
+            "2026-12-17T06:00:00Z",
+            "2026-12-18T06:00:00Z",
+            "America/Mexico_City",
+        )
+        .expect("día actual");
+        assert_eq!(current.len(), 1);
+    }
+
+    #[test]
+    fn no_se_puede_borrar_calendario_con_override() {
+        let mut conn = onboarded();
+        let personal = default_calendar(&conn);
+        let work = create_calendar(&mut conn, "Trabajo", "#ff8800").expect("calendario");
+        let master = create_event(
+            &mut conn,
+            &recurring_input(
+                &personal.id,
+                "2026-12-14T09:00",
+                "2026-12-14T10:00",
+                "FREQ=DAILY;COUNT=2",
+            ),
+        )
+        .expect("serie");
+
+        let mut input = event_input(&work.id);
+        input.start = "2026-12-14T09:00".into();
+        input.end = "2026-12-14T10:00".into();
+        update_event_occurrence(&mut conn, &master.id, "2026-12-14T09:00:00", &input)
+            .expect("override");
+
+        let error = delete_calendar(&mut conn, &work.id).expect_err("protegido");
+        assert!(matches!(error, ServiceError::CalendarHasEvents));
+    }
+
+    #[test]
+    fn valida_bordes_de_rrule() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+
+        for rule in [
+            "FREQ=DAILY;COUNT=0",
+            "FREQ=DAILY;INTERVAL=0",
+            "FREQ=DAILY;COUNT=2;UNTIL=20261231T235959Z",
+            "FREQ=MONTHLY;BYMONTHDAY=0",
+        ] {
+            let input = recurring_input(&calendar.id, "2026-12-14T09:00", "2026-12-14T10:00", rule);
+            assert!(
+                matches!(
+                    create_event(&mut conn, &input),
+                    Err(ServiceError::InvalidRecurrence(_))
+                ),
+                "debe rechazar {rule}"
+            );
+        }
+    }
+
+    #[test]
+    fn cincuenta_series_en_un_mes() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        for index in 0..50 {
+            let mut input = recurring_input(
+                &calendar.id,
+                "2026-12-01T09:00",
+                "2026-12-01T10:00",
+                "FREQ=DAILY",
+            );
+            input.title = format!("Serie {index}");
+            create_event(&mut conn, &input).expect("crear serie");
+        }
+
+        let started = std::time::Instant::now();
+        let events = list_events(&conn, "2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z", "UTC")
+            .expect("expandir series");
+        let elapsed = started.elapsed();
+        println!("50 series en un mes: {elapsed:?}");
+
+        assert_eq!(events.len(), 50 * 31);
+        let threshold = if cfg!(debug_assertions) { 300 } else { 50 };
+        assert!(elapsed.as_millis() < threshold, "tardó {elapsed:?}");
     }
 
     #[test]

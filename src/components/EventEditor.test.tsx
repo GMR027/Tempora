@@ -31,6 +31,11 @@ const event: Event = {
   allDay: false,
   timezone: "America/Mexico_City",
   status: "confirmed",
+  seriesCalendarId: "c-personal",
+  seriesTimezone: "America/Mexico_City",
+  seriesAllDay: false,
+  seriesStartLocal: "2026-12-14T09:00:00",
+  seriesEndLocal: "2026-12-14T10:00:00",
 };
 
 function renderCreate(onSave = vi.fn().mockResolvedValue(undefined)) {

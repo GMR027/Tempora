@@ -1,0 +1,3 @@
+== RPM F3 final ==
+-rw-r--r--. 1 edgar edgar 4.0M dic 11 23:48 /home/edgar/Documentos/programacion/Tempora/src-tauri/target/release/bundle/rpm/Tempora-0.1.0-1.aarch64.rpm
+

@@ -20,8 +20,8 @@ La fase se apoya en una **suite de oro** de reglas, pruebas property-based, caso
 | IPC | `update_event_occurrence`, `delete_event_occurrence` | Hecho |
 | UI | Selector de recurrencia y alcance «esta vez / todas» | Hecho |
 | Integración | Identidad única de instancia en FullCalendar | Hecho |
-| Pruebas | 64 Rust, 31 web y 2 E2E Playwright | Hecho |
-| Rendimiento | 5 años de recurrencia en 7,70 ms; 10k eventos en 5,50 ms | Hecho |
+| Pruebas | 74 Rust, 32 web y 3 E2E Playwright | Hecho |
+| Rendimiento | 5 años en 2,80 ms; 50 series en 9,80 ms; 10k eventos en 5,58 ms | Hecho |
 | Builds | Linux, Flatpak y APK actualizados | Hecho |
 
 ## 3. Modelo y reglas
@@ -53,14 +53,14 @@ La fase se apoya en una **suite de oro** de reglas, pruebas property-based, caso
 
 | Suite | Resultado |
 |---|---|
-| `cargo test` | 64/64 |
-| `vitest run --coverage` | 31/31 |
-| Playwright E2E | 2/2 |
-| Cobertura Rust (total) | 95,71 % líneas |
-| Cobertura Rust (servicio) | 96,46 % líneas |
+| `cargo test` | 74/74 |
+| `vitest run --coverage` | 32/32 |
+| Playwright E2E | 3/3 |
+| Cobertura Rust (total) | 95,24 % líneas |
+| Cobertura Rust (servicio) | 95,65 % líneas |
 | Cobertura Rust (comandos) | 94,98 % líneas |
-| Cobertura Rust (DB) | 99,33 % líneas |
-| Cobertura web | 89,45 % líneas, 81,57 % ramas |
+| Cobertura Rust (DB) | 99,42 % líneas |
+| Cobertura web | 87,98 % líneas, 79,60 % ramas |
 | `tsc`, ESLint, Prettier, Clippy, fmt | Limpios |
 
 Casos de la suite de oro: diaria con intervalo, semanal cada dos semanas, segundo lunes del mes, último día del mes, segundo domingo de marzo, varios días por semana, UNTIL/COUNT, bisiesto, DST de primavera/otoño, EXDATE, override y edición «todas».
@@ -71,8 +71,9 @@ Property-based: 40 combinaciones de intervalo y COUNT para reglas diarias, verif
 
 | Medición | Resultado |
 |---|---|
-| Expansión de 5 años de una regla diaria (release) | **7,70 ms** |
-| Consulta de un mes con 10 000 eventos (release) | **5,50 ms** |
+| Expansión de 5 años de una regla diaria (release) | **2,80 ms** |
+| 50 series diarias en un mes (release) | **9,80 ms** |
+| Consulta de un mes con 10 000 eventos (release) | **5,58 ms** |
 | Límite de la puerta | 50 ms |
 
 ## 7. Verificación manual
@@ -84,6 +85,8 @@ Property-based: 40 combinaciones de intervalo y COUNT para reglas diarias, verif
 
 La captura nativa de la app queda pendiente porque la sesión gráfica estaba bloqueada al generarla; la captura E2E y las pruebas cubren la vista. Se puede añadir al desbloquear la sesión.
 
+Verificado además: mover la última ocurrencia con UNTIL, todo el día en medianoche DST, serie de todo el día filtrada por fecha local y calendario con override protegido.
+
 ## 8. Evidencia
 
 | Archivo | Contenido |
@@ -91,14 +94,33 @@ La captura nativa de la app queda pendiente porque la sesión gráfica estaba bl
 | `evidencia/recurrencia-e2e.png` | Serie diaria en FullCalendar (Playwright) |
 | `evidencia/suite-oro.txt` | Ejecución de la suite de oro |
 | `evidencia/rendimiento-5-anos.txt` | Expansión de 5 años |
+| `evidencia/rendimiento-50-series.txt` | 50 series en un mes |
 | `evidencia/rendimiento-10k.txt` | Consulta de 10 000 eventos |
 | `evidencia/cobertura-rust.txt` | Cobertura Rust |
 | `evidencia/cobertura-web.txt` | Cobertura web |
-| `evidencia/e2e-verificacion.txt` | Salida de Playwright |
+| `evidencia/e2e-verificacion.txt` | Salida de Playwright (3/3) |
+| `evidencia/rpm-verificacion.txt` | RPM, metadatos y SHA-256 |
+| `evidencia/apk-verificacion.txt` | Firma, SDK, ABI y SHA-256 |
 
 ## 9. Revisión técnica independiente
 
-Pendiente de completar.
+Sin P0. El revisor encontró 2 P1, 4 P2 y 7 P3; los P1/P2 y los P3 relevantes se corrigieron:
+
+| ID | Hallazgo | Resolución |
+|---|---|---|
+| P1-1 | Fin de ocurrencia en hueco DST rompía la consulta | La ocurrencia sin inicio válido se omite; si el fin cae en el hueco se conserva la duración real. Prueba NY 01:30–02:30. |
+| P1-2 | «Todas» por defecto reescribía la serie con la instancia | Alcance por defecto «esta vez»; al elegir «todas» el editor usa el inicio/fin/calendario/zona del maestro (`series*`). Pruebas UI de ambos alcances. |
+| P2-1 | Borrar calendario con override ocultaba la instancia | `delete_calendar` cuenta también overrides activos. Test. |
+| P2-2 | Mover una ocurrencia con UNTIL fallaba | La excepción no valida el RRULE contra su nueva fecha; se conserva la regla del maestro. Test. |
+| P2-3 | Todo el día en medianoche DST se rechazaba | El ancla RRULE solo se calcula si hay regla. Test Santiago/La Habana. |
+| P2-4 | Reglas infinitas generaban 5 000 ocurrencias por consulta | `.before(fin + padding)` y prueba de 50 series en 9,80 ms. |
+| P3-1 | Todo el día recurrente se filtraba por UTC | Se comparan fechas locales del rango. Test México. |
+| P3-2 | Bordes RRULE (COUNT/INTERVAL/BYMONTHDAY) | Validación explícita y tests. |
+| P3-3 | DST de otoño no probado en series | Test de serie que cruza noviembre en NY y ADR actualizado. |
+| P3-4 | Evidencia E2E incompleta | 3/3 E2E, edición de una instancia y módulo mock con maestro+occurrenceId; migración v3→v4 con evento. |
+| P3-5 | Borrado maestro dejaba excepciones | Se soft-deletean overrides y se limpian EXDATE en la misma transacción. |
+| P3-6 | Opción «Personalizada» sin editor | Solo se muestra para reglas personalizadas existentes; no se ofrece en creación. |
+| P3-7 | Claves de ocurrencia no validadas | `occurrence_exists` valida la clave contra la regla antes de editar/borrar; test de clave inválida. |
 
 ## 10. Bugs conocidos y limitaciones
 
@@ -109,6 +131,8 @@ Pendiente de completar.
 5. **Límite de 5 000 ocurrencias:** una regla infinita en un rango muy amplio devuelve un error explícito.
 6. **Todo el día en zonas extremas:** la expansión usa claves de fecha local; los bordes UTC±14 se revisarán con la importación ICS en F5.
 7. **Captura nativa pendiente** por bloqueo de la sesión gráfica.
+8. **Reglas personalizadas:** solo se conservan en edición; la creación usa presets.
+9. **Sin «esta y siguientes»:** queda para una fase posterior.
 
 ## 11. Checklist de aceptación
 

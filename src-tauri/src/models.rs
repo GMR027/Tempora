@@ -72,4 +72,10 @@ pub struct Event {
     pub all_day: bool,
     pub timezone: String,
     pub status: String,
+    /// Datos del evento maestro, para editar «todas» desde una instancia.
+    pub series_calendar_id: String,
+    pub series_timezone: String,
+    pub series_all_day: bool,
+    pub series_start_local: String,
+    pub series_end_local: String,
 }

@@ -14,7 +14,7 @@
 | F0 | Fundaciones | Aprobada | 2026-12-11 | [REPORTE.md](reportes/fase-0/REPORTE.md) | Tag `fase-0-aprobada`; instalación real del APK en F5 |
 | F1 | Calendarios y armazón | Aprobada | 2026-12-11 | [REPORTE.md](reportes/fase-1/REPORTE.md) | Tag `fase-1-aprobada` |
 | F2 | Eventos y vistas | Aprobada | 2026-12-11 | [REPORTE.md](reportes/fase-2/REPORTE.md) | Tag `fase-2-aprobada`; 49 Rust, 28 web, 1 E2E |
-| F3 | Recurrencia y zonas horarias | En revisión | 2026-12-11 | [REPORTE.md](reportes/fase-3/REPORTE.md) | 64 Rust, 31 web, 2 E2E; 5 años en 7,7 ms |
+| F3 | Recurrencia y zonas horarias | En revisión | 2026-12-11 | [REPORTE.md](reportes/fase-3/REPORTE.md) | 74 Rust, 32 web, 3 E2E; 5 años en 2,8 ms |
 | F4 | Tareas y búsqueda | Pendiente | — | — | — |
 | F5 | Portabilidad de datos + checkpoint Android | Pendiente | — | — | — |
 | F6 | Recordatorios Linux | Pendiente | — | — | — |
@@ -53,3 +53,5 @@
 - **2026-12-11** — F2 corregida tras revisión: zona horaria de escritura con `Temporal`/FullCalendar, descripciones multilínea, contrato local de todo el día, pruebas DST, Playwright con FullCalendar real y carga diferida. 49 pruebas Rust, 28 web y 1 E2E; 3,10 ms con 10k.
 - **2026-12-11** — F2 **aprobada** por el usuario. Rama fusionada en `main`, tag `fase-2-aprobada`. Siguiente fase pendiente: F3 · Recurrencia y zonas horarias.
 - **2026-12-11** — F3 iniciada: RRULE, EXDATE, excepciones por instancia, editor de recurrencia, DST y suite de oro.
+- **2026-12-11** — F3 construida y en revisión. Motor RRULE con zona IANA, EXDATE, overrides, «esta vez / todas», presets en la UI, suite de oro, property tests y DST. 64 pruebas Rust, 31 web y 2 E2E; 5 años en 7,70 ms.
+- **2026-12-11** — F3 corregida tras revisión: DST en fin de ocurrencia, alcance «esta vez» por defecto con datos del maestro, UNTIL al mover instancia, todo el día en medianoche DST, `.before` en expansión, filtro local de todo el día, validación RRULE y evidencia 3/3. 74 Rust, 32 web, 3 E2E; 5 años 2,80 ms, 50 series 9,80 ms.
