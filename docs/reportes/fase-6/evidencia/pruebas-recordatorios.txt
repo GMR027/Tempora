@@ -1,84 +1,104 @@
 == cargo test guarda_recordatorios
 test service::tests::guarda_recordatorios_multiples_y_valida_rango ... ok
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 139 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 143 filtered out; finished in 0.01s
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
 == cargo test guardar_los_mismos
 test service::tests::guardar_los_mismos_recordatorios_no_repite_el_aviso ... ok
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 139 filtered out; finished in 0.02s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 143 filtered out; finished in 0.01s
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
 == cargo test anadir_un_recordatorio
 test service::tests::anadir_un_recordatorio_conserva_los_avisos_existentes ... ok
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 139 filtered out; finished in 0.02s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 143 filtered out; finished in 0.02s
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
 == cargo test el_snooze_sobrevive
 test service::tests::el_snooze_sobrevive_a_guardar_el_evento ... ok
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 139 filtered out; finished in 0.02s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 143 filtered out; finished in 0.02s
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
 == cargo test editar_el_titulo_de_una_ocurrencia
 test service::tests::editar_el_titulo_de_una_ocurrencia_conserva_el_snooze ... ok
 test service::tests::editar_el_titulo_de_una_ocurrencia_no_repite_el_aviso ... ok
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 138 filtered out; finished in 0.03s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 142 filtered out; finished in 0.03s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+== cargo test una_ocurrencia_movida_lejos
+test service::tests::una_ocurrencia_movida_lejos_se_puede_volver_a_editar ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 143 filtered out; finished in 0.02s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+== cargo test mover_una_ocurrencia_tras
+test service::tests::mover_una_ocurrencia_tras_disparar_no_repite_el_aviso ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 143 filtered out; finished in 0.01s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+== cargo test el_catch_up
+test service::tests::el_catch_up_respeta_la_creacion_del_recordatorio ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 143 filtered out; finished in 0.01s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+== cargo test reinicia_los_intentos
+test service::tests::reinicia_los_intentos_al_mostrar_correctamente ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 143 filtered out; finished in 0.02s
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
 == cargo test borrar_o_mover
 test service::tests::borrar_o_mover_una_ocurrencia_limpia_sus_alarmas ... ok
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 139 filtered out; finished in 0.02s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 143 filtered out; finished in 0.01s
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
 == cargo test las_alarmas_disparan
 test service::tests::las_alarmas_disparan_una_vez_y_se_posponen ... ok
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 139 filtered out; finished in 0.02s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 143 filtered out; finished in 0.01s
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
 == cargo test una_serie_genera
 test service::tests::una_serie_genera_alarmas_por_ocurrencia_y_el_borrado_las_limpia ... ok
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 139 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 143 filtered out; finished in 0.01s
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
 == cargo test resuelve_la_ocurrencia
 test service::tests::resuelve_la_ocurrencia_de_una_alarma ... ok
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 139 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 143 filtered out; finished in 0.01s
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
 == cargo test una_alarma_atrasada
 test service::tests::una_alarma_atrasada_dispara_una_sola_vez_al_reanudar ... ok
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 139 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 143 filtered out; finished in 0.02s
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
 == cargo test las_alarmas_respetan
 test service::tests::las_alarmas_respetan_el_cambio_de_hora ... ok
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 139 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 143 filtered out; finished in 0.01s
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
 == cargo test reintenta_una_alarma
 test service::tests::reintenta_una_alarma_si_falla_la_notificacion ... ok
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 139 filtered out; finished in 0.02s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 143 filtered out; finished in 0.01s
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
 == cargo test autostart_soportado
 test commands::tests::autostart_soportado_segun_flatpak ... ok
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 139 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 143 filtered out; finished in 0.00s
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
 == cargo test autostart_crea
-desktop: /tmp/tempora-autostart-375926/autostart/io.github.gmr027.tempora.desktop
+desktop: /tmp/tempora-autostart-384457/autostart/io.github.gmr027.tempora.desktop
 Type=Application
 Exec=/home/edgar/Documentos/programacion/Tempora/src-tauri/target/debug/build/tempora/a2cff85c5aab6672/out/tempora_lib-a2cff85c5aab6672 --hidden
 test commands::tests::autostart_crea_y_elimina_el_desktop_file ... ok
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 139 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 143 filtered out; finished in 0.00s
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
 == cargo test comandos_de_recordatorios
 test commands::tests::comandos_de_recordatorios_funcionan_por_ipc ... ok
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 139 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 143 filtered out; finished in 0.01s
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
 == cargo test migracion_v6_a_v8
 test db::tests::migracion_v6_a_v8_conserva_eventos_y_crea_alarmas ... ok
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 139 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 143 filtered out; finished in 0.01s
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 

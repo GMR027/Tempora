@@ -2,8 +2,8 @@
 fecha: 2026-12-12T15:14:53-07:00
 
 Base creada aplicando 0001–0007 y user_version=7.
-antes: user_version=7 attempts=0
-después: user_version=8 attempts=1
+antes: user_version=7 columna_attempts=0
+después: user_version=8 columna_attempts=1
 
 app.log:
 [tempora] no se pudieron sincronizar alarmas: primero hay que completar la configuración inicial

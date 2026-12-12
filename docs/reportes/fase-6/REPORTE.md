@@ -2,7 +2,7 @@
 
 **Fecha:** 2026-12-12
 **Rama:** `fase/6-recordatorios-linux`
-**Estado:** En revisión independiente; segunda ronda de correcciones aplicada, pendiente re-verificación
+**Estado:** En revisión independiente; tercera ronda de correcciones aplicada, pendiente re-verificación
 **Alcance:** recordatorios múltiples, `alarm_jobs`, scheduler Rust, notificaciones de escritorio, snooze, modo oculto, autostart, instancia única y recuperación tras suspensión.
 
 ## 1. Resumen
@@ -27,7 +27,7 @@ La puerta de salida se cumple en la prueba nativa: aviso 3 segundos después del
 | Autostart | `.desktop` en `$XDG_CONFIG_HOME/autostart` con `--hidden` (nativo) | Hecho |
 | Instancia única | `tauri-plugin-single-instance` registrado primero | Hecho |
 | Flatpak | Permiso de notificaciones y prueba en sandbox; autostart oculto | Hecho |
-| Pruebas | 140 Rust, 74 web y 8 E2E Playwright | Hecho |
+| Pruebas | 144 Rust, 74 web y 8 E2E Playwright | Hecho |
 | Builds | RPM y Flatpak verificados | Hecho |
 
 ## 3. Modelo y reglas
@@ -37,10 +37,10 @@ La puerta de salida se cumple en la prueba nativa: aviso 3 segundos después del
 - Estados: `scheduled`, `fired`, `snoozed`, `dismissed`, `cancelled`; `attempts` cuenta reintentos.
 - `set_event_reminders` es idempotente: si los minutos no cambian, conserva los IDs, los avisos disparados y el snooze.
 - `sync_alarm_jobs` reconcilia: conserva `fired`/`dismissed`/`cancelled`, mantiene `snoozed` mientras exista la ocurrencia, actualiza triggers de `scheduled` y elimina los huérfanos.
-- Solo crea trabajos nuevos si el disparo no pasó (5 minutos de gracia); los avisos ya existentes vencidos se disparan una vez al reanudar.
+- Solo crea trabajos nuevos si el disparo es futuro o si el recordatorio existía antes del disparo; un recordatorio creado después no genera avisos retroactivos. Los trabajos ya existentes vencidos se disparan una vez al reanudar.
 - `take_due_alarms` marca `fired` antes de notificar y limita el lote a 20.
 - Si `notify-rust` falla, vuelve a `snoozed` con reintento a 5 minutos; al tercer fallo queda `dismissed`.
-- Borrar o mover una ocurrencia elimina sus alarmas; el scheduler las regenera si siguen siendo futuras.
+- Borrar una ocurrencia elimina sus alarmas. Mover o cancelar una ocurrencia elimina las programadas/pospuestas, pero conserva las ya disparadas para no repetir el aviso.
 - El scheduler solo corre en Linux. Android recibe notificaciones nativas en F7.
 
 ## 4. Interfaz y segundo plano
@@ -57,10 +57,10 @@ La puerta de salida se cumple en la prueba nativa: aviso 3 segundos después del
 
 | Suite | Resultado |
 |---|---|
-| `cargo test` | 140/140 |
+| `cargo test` | 144/144 |
 | `vitest run --coverage` | 74/74 |
 | Playwright E2E | 8/8 |
-| Cobertura Rust | 93,50 % líneas (servicio 96,67 %) |
+| Cobertura Rust | 93,68 % líneas (servicio 96,85 %) |
 | Cobertura web | 80,69 % líneas, 76,43 % ramas |
 | `tsc`, ESLint, Prettier, Clippy, fmt | Sin errores (2 warnings preexistentes de i18n) |
 
@@ -85,13 +85,13 @@ Casos cubiertos:
 ## 6. Verificación nativa
 
 - Binario release lanzado con `--hidden` y un perfil temporal; ventana nunca visible.
-- Evento J: vencimiento 22:17:53Z, `fired_at` 22:17:56Z (3 s). Notificación «Recordatorio F6 J».
-- Evento K: vencimiento 22:18:18Z, `fired_at` 22:18:27Z (9 s). Notificación «Recordatorio F6 K».
-- Acción `default` sobre la notificación J: la ventana oculta se mostró y abrió el editor del evento.
-- Acción `snooze` sobre la notificación K: quedó `snoozed` con `trigger_utc` 22:28:28Z (10 minutos).
+- Evento L: vencimiento 22:36:22Z, `fired_at` 22:36:25Z (3 s). Notificación «Recordatorio F6 L».
+- Evento M: vencimiento 22:36:47Z, `fired_at` 22:36:56Z (9 s). Notificación «Recordatorio F6 M».
+- Acción `default` sobre la notificación L: la ventana oculta se mostró y abrió el editor del evento.
+- Acción `snooze` sobre la notificación M: quedó `snoozed` con `trigger_utc` 22:46:57Z (10 minutos).
 - Tras 20 s adicionales, el log de la app seguía con 2 notificaciones (una por evento), sin duplicados.
-- Segunda instancia: terminó en 91 ms, la primera siguió viva y solo quedó un proceso.
-- Flatpak: notificación «Recordatorio Flatpak final» y `fired_at` 22:19:40Z dentro del sandbox.
+- Segunda instancia: terminó en 92 ms, la primera siguió viva y solo quedó un proceso.
+- Flatpak: notificación «Recordatorio Flatpak final» y `fired_at` 22:38:16Z dentro del sandbox.
 - Migración real de una base v7 anterior a v8: `user_version=8` y columna `attempts` presente.
 
 **Método:** las acciones de la notificación se emitieron por D-Bus (`ActionInvoked`) porque el compositor no permite inyectar clics; la app recibió las acciones reales de `notify-rust`. Las capturas muestran la notificación y el editor abierto.
@@ -104,9 +104,9 @@ Casos cubiertos:
 | `evidencia/notificacion-clic-evento.png` | Acción abrir: ventana y editor del evento |
 | `evidencia/notificacion-flatpak.png` | Notificación dentro del sandbox Flatpak |
 | `evidencia/dbus-notificaciones.txt` | Llamadas Notify, acciones y estados SQLite |
-| `evidencia/segunda-instancia.txt` | Segunda instancia en 91 ms y primer proceso vivo |
+| `evidencia/segunda-instancia.txt` | Segunda instancia en 92 ms y primer proceso vivo |
 | `evidencia/pruebas-recordatorios.txt` | Pruebas específicas de alarmas, DST, regresiones, IPC y migración |
-| `evidencia/pruebas-rust.txt` | Salida completa de Rust (140/140) |
+| `evidencia/pruebas-rust.txt` | Salida completa de Rust (144/144) |
 | `evidencia/pruebas-web.txt` | Vitest y cobertura web (74/74) |
 | `evidencia/e2e-verificacion.txt` | Playwright (8/8) |
 | `evidencia/cobertura-rust.txt` | Cobertura Rust |
@@ -130,12 +130,15 @@ Casos cubiertos:
 
 ## 9. Revisión técnica independiente
 
-La primera revisión (commit `2a2167b`) fue **NO APROBABLE** por un P1 de doble aviso al guardar el evento, más varios P2. La re-verificación encontró una variante del P1 al editar una sola ocurrencia. Correcciones aplicadas:
+La primera revisión (commit `2a2167b`) fue **NO APROBABLE** por un P1 de doble aviso al guardar el evento, más varios P2. La segunda revisión encontró una variante del P1 al editar una sola ocurrencia y la tercera una regresión al volver a editar una ocurrencia movida lejos. Correcciones aplicadas:
 
 | ID | Hallazgo | Resolución |
 |---|---|---|
 | P1 | Guardar el evento repetía un aviso ya disparado | `set_event_reminders` conserva IDs por minuto; la reconciliación conserva los trabajos existentes y no recrea los pasados. Test de regresión. |
-| P1 | Editar el título de una ocurrencia borraba sus alarmas y repetía el aviso | Solo se borran jobs al cambiar fecha/hora, zona, todo el día o estado cancelado; tests con y sin snooze. |
+| P1 | Editar el título de una ocurrencia borraba sus alarmas y repetía el aviso | Solo se borran jobs programados/pospuestos al cambiar fecha/hora, zona, todo el día o cancelar; los disparados se conservan. Tests con y sin snooze. |
+| P1 | Una ocurrencia movida lejos no se podía volver a editar | El estado actual se lee directamente de `event_overrides`; test de mover 5 días y volver a editar/mover. |
+| P2 | Cambiar la hora podía repetir un aviso ya disparado | Los jobs `fired`/`dismissed` se conservan; solo se regeneran programados/pospuestos. Test mover tras disparar. |
+| P2 | Catch-up sin test | Tests dinámicos para aviso recuperado y recordatorio retroactivo omitido. |
 | P2 | Cambiar el conjunto de recordatorios duplicaba los que ya existían | Diff por minuto: se conservan IDs y jobs de los minutos que siguen; solo se eliminan los retirados. Test al añadir un recordatorio. |
 | P2 | Avisos nunca materializados se perdían | Se permite catch-up si el recordatorio se creó antes del disparo; si se creó después, no hay aviso retroactivo. |
 | P2 | El snooze se perdía al guardar | Los IDs se conservan si los minutos no cambian; test. |
@@ -156,7 +159,7 @@ La primera revisión (commit `2a2167b`) fue **NO APROBABLE** por un P1 de doble 
 
 Limitaciones aceptadas: at-most-once, bloqueo breve del scheduler y cierre real no automatizado.
 
-**Veredicto final:** pendiente de segunda re-verificación independiente.
+**Veredicto final:** pendiente de tercera re-verificación independiente.
 
 ## 10. Checklist de aceptación
 

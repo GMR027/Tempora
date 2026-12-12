@@ -1730,12 +1730,42 @@ pub fn update_event_occurrence(
     let mut override_input = input.clone();
     override_input.rrule = None;
     let stored = normalize_event(conn, &user_id, &override_input)?;
-    let current = get_event_occurrence(conn, event_id, occurrence_id, "", &master.timezone)?;
-    let timing_changed = current.start_local != stored.start_local
-        || current.end_local != stored.end_local
-        || current.all_day != stored.all_day
-        || current.timezone != stored.timezone
-        || stored.status == "cancelled";
+    let previous: Option<(String, String, i64, String, String)> = conn
+        .query_row(
+            "SELECT start_local, end_local, all_day, timezone, status
+             FROM event_overrides
+             WHERE event_id = ?1 AND occurrence_local = ?2 AND deleted_at IS NULL",
+            params![event_id, occurrence_id],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .optional()?;
+    let timing_changed = match previous {
+        Some((start, end, all_day, timezone, status)) => {
+            start != stored.start_local
+                || end != stored.end_local
+                || all_day != i64::from(stored.all_day)
+                || timezone != stored.timezone
+                || status == "cancelled"
+                || stored.status == "cancelled"
+        }
+        None => {
+            let current =
+                get_event_occurrence(conn, event_id, occurrence_id, "", &master.timezone)?;
+            current.start_local != stored.start_local
+                || current.end_local != stored.end_local
+                || current.all_day != stored.all_day
+                || current.timezone != stored.timezone
+                || stored.status == "cancelled"
+        }
+    };
     let timestamp = now();
     let override_id = Uuid::now_v7().to_string();
 
@@ -1788,7 +1818,9 @@ pub fn update_event_occurrence(
     )?;
     if timing_changed {
         tx.execute(
-            "DELETE FROM alarm_jobs WHERE event_id = ?1 AND occurrence_local = ?2",
+            "DELETE FROM alarm_jobs
+             WHERE event_id = ?1 AND occurrence_local = ?2
+               AND state IN ('scheduled', 'snoozed')",
             params![event_id, occurrence_id],
         )?;
     }
@@ -2252,7 +2284,12 @@ pub fn set_event_reminders(
     let tx = conn.transaction()?;
     let removed: Vec<String> = existing
         .iter()
-        .filter(|reminder| !unique.contains(&reminder.minutes_before))
+        .filter(|reminder| {
+            !unique.contains(&reminder.minutes_before)
+                || current
+                    .get(&reminder.minutes_before)
+                    .is_some_and(|kept| kept.id != reminder.id)
+        })
         .map(|reminder| reminder.id.clone())
         .collect();
     for reminder_id in &removed {
@@ -2309,8 +2346,8 @@ fn event_start_utc(event: &Event) -> Result<DateTime<Utc>, ServiceError> {
 
 /// Sincroniza los trabajos de los próximos 30 días y una semana de margen
 /// para recuperar avisos tras suspensión. Solo crea trabajos nuevos si su
-/// disparo aún no ha pasado (salvo un margen de 5 minutos); los trabajos ya
-/// existentes conservan su estado para no repetir notificaciones.
+/// disparo es futuro o el recordatorio existía antes del disparo; los
+/// trabajos ya existentes conservan su estado para no repetir notificaciones.
 pub fn sync_alarm_jobs(conn: &mut Connection, now: DateTime<Utc>) -> Result<usize, ServiceError> {
     let user_id = local_user_id(conn)?.ok_or(ServiceError::NotOnboarded)?;
     let settings = read_settings(conn)?;
@@ -6287,6 +6324,175 @@ mod tests {
         .expect("abrir ocurrencia movida");
         assert!(resolved.start_local.starts_with("2026-12-15T15:00"));
         assert_eq!(resolved.occurrence_id, second.occurrence_id);
+    }
+
+    #[test]
+    fn una_ocurrencia_movida_lejos_se_puede_volver_a_editar() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let mut input = recurring_input(
+            &calendar.id,
+            "2026-12-14T10:00",
+            "2026-12-14T11:00",
+            "FREQ=DAILY;COUNT=5",
+        );
+        input.timezone = "UTC".into();
+        let event = create_event(&mut conn, &input).expect("serie");
+        let events = list_events(&conn, "2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z", "UTC")
+            .expect("eventos");
+        let occurrence = events
+            .iter()
+            .find(|event| event.start_local.starts_with("2026-12-15T10:00"))
+            .expect("ocurrencia");
+
+        let mut moved = event_input(&calendar.id);
+        moved.timezone = "UTC".into();
+        moved.title = "Movida lejos".into();
+        moved.start = "2026-12-20T15:00".into();
+        moved.end = "2026-12-20T16:00".into();
+        let first =
+            update_event_occurrence(&mut conn, &event.id, &occurrence.occurrence_id, &moved)
+                .expect("mover lejos");
+        assert!(first.start_local.starts_with("2026-12-20T15:00"));
+
+        let mut edited = moved.clone();
+        edited.title = "Título nuevo".into();
+        let second =
+            update_event_occurrence(&mut conn, &event.id, &occurrence.occurrence_id, &edited)
+                .expect("volver a editar la ocurrencia movida");
+        assert_eq!(second.title, "Título nuevo");
+        assert!(second.start_local.starts_with("2026-12-20T15:00"));
+    }
+
+    #[test]
+    fn mover_una_ocurrencia_tras_disparar_no_repite_el_aviso() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let mut input = recurring_input(
+            &calendar.id,
+            "2026-12-14T10:00",
+            "2026-12-14T11:00",
+            "FREQ=DAILY;COUNT=2",
+        );
+        input.timezone = "UTC".into();
+        let event = create_event(&mut conn, &input).expect("serie");
+        set_event_reminders(&mut conn, &event.id, &[0]).expect("recordatorio");
+        let start = DateTime::parse_from_rfc3339("2026-12-14T09:00:00Z")
+            .expect("fecha")
+            .with_timezone(&Utc);
+        sync_alarm_jobs(&mut conn, start).expect("sincronizar");
+        let due_at = DateTime::parse_from_rfc3339("2026-12-14T10:00:00Z")
+            .expect("fecha")
+            .with_timezone(&Utc);
+        assert_eq!(
+            take_due_alarms(&mut conn, due_at).expect("disparar").len(),
+            1
+        );
+
+        let events = list_events(&conn, "2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z", "UTC")
+            .expect("eventos");
+        let first = events
+            .iter()
+            .find(|event| event.start_local.starts_with("2026-12-14T10:00"))
+            .expect("primera");
+        let mut moved = event_input(&calendar.id);
+        moved.timezone = "UTC".into();
+        moved.start = "2026-12-14T15:00".into();
+        moved.end = "2026-12-14T16:00".into();
+        update_event_occurrence(&mut conn, &event.id, &first.occurrence_id, &moved)
+            .expect("mover tras disparar");
+
+        sync_alarm_jobs(&mut conn, due_at).expect("resincronizar");
+        assert!(
+            take_due_alarms(&mut conn, due_at)
+                .expect("sin repetición")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn el_catch_up_respeta_la_creacion_del_recordatorio() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let now = Utc::now();
+        let format = "%Y-%m-%dT%H:%M";
+
+        let start = (now + chrono::Duration::minutes(10))
+            .format(format)
+            .to_string();
+        let end = (now + chrono::Duration::minutes(70))
+            .format(format)
+            .to_string();
+        let mut old_reminder = event_input(&calendar.id);
+        old_reminder.timezone = "UTC".into();
+        old_reminder.start = start;
+        old_reminder.end = end;
+        let old = create_event(&mut conn, &old_reminder).expect("evento antiguo");
+        set_event_reminders(&mut conn, &old.id, &[0]).expect("recordatorio antiguo");
+        conn.execute(
+            "UPDATE reminders SET created_at = ?2 WHERE event_id = ?1",
+            params![old.id, format_utc(now - chrono::Duration::hours(1))],
+        )
+        .expect("retrasar creación");
+        sync_alarm_jobs(&mut conn, now + chrono::Duration::minutes(20)).expect("recuperar");
+        assert_eq!(
+            take_due_alarms(&mut conn, now + chrono::Duration::minutes(20))
+                .expect("aviso recuperado")
+                .len(),
+            1
+        );
+
+        let start = (now - chrono::Duration::hours(2))
+            .format(format)
+            .to_string();
+        let end = (now - chrono::Duration::hours(1))
+            .format(format)
+            .to_string();
+        let mut retroactive = event_input(&calendar.id);
+        retroactive.timezone = "UTC".into();
+        retroactive.start = start;
+        retroactive.end = end;
+        let new = create_event(&mut conn, &retroactive).expect("evento retroactivo");
+        set_event_reminders(&mut conn, &new.id, &[60]).expect("recordatorio retroactivo");
+        sync_alarm_jobs(&mut conn, now).expect("omitir retroactivo");
+        let jobs: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM alarm_jobs WHERE event_id = ?1",
+                [&new.id],
+                |row| row.get(0),
+            )
+            .expect("trabajos retroactivos");
+        assert_eq!(jobs, 0);
+    }
+
+    #[test]
+    fn reinicia_los_intentos_al_mostrar_correctamente() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let mut input = event_input(&calendar.id);
+        input.timezone = "UTC".into();
+        let event = create_event(&mut conn, &input).expect("evento");
+        set_event_reminders(&mut conn, &event.id, &[10]).expect("recordatorio");
+        let start = DateTime::parse_from_rfc3339("2026-12-14T09:00:00Z")
+            .expect("fecha")
+            .with_timezone(&Utc);
+        sync_alarm_jobs(&mut conn, start).expect("sincronizar");
+        let due_at = start + chrono::Duration::minutes(50);
+        let due = take_due_alarms(&mut conn, due_at).expect("disparar");
+        conn.execute(
+            "UPDATE alarm_jobs SET attempts = 2 WHERE id = ?1",
+            [&due[0].id],
+        )
+        .expect("simular fallos");
+        reset_alarm_attempts(&conn, &due[0].id).expect("reiniciar");
+        let attempts: i64 = conn
+            .query_row(
+                "SELECT attempts FROM alarm_jobs WHERE id = ?1",
+                [&due[0].id],
+                |row| row.get(0),
+            )
+            .expect("intentos");
+        assert_eq!(attempts, 0);
     }
 
     #[test]
