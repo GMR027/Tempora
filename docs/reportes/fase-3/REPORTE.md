@@ -20,7 +20,7 @@ La fase se apoya en una **suite de oro** de reglas, pruebas property-based, caso
 | IPC | `update_event_occurrence`, `delete_event_occurrence` | Hecho |
 | UI | Selector de recurrencia y alcance «esta vez / todas» | Hecho |
 | Integración | Identidad única de instancia en FullCalendar | Hecho |
-| Pruebas | 74 Rust, 32 web y 3 E2E Playwright | Hecho |
+| Pruebas | 75 Rust, 32 web y 3 E2E Playwright | Hecho |
 | Rendimiento | 5 años en 2,80 ms; 50 series en 9,80 ms; 10k eventos en 5,58 ms | Hecho |
 | Builds | Linux, Flatpak y APK actualizados | Hecho |
 
@@ -53,11 +53,11 @@ La fase se apoya en una **suite de oro** de reglas, pruebas property-based, caso
 
 | Suite | Resultado |
 |---|---|
-| `cargo test` | 74/74 |
+| `cargo test` | 75/75 |
 | `vitest run --coverage` | 32/32 |
 | Playwright E2E | 3/3 |
-| Cobertura Rust (total) | 95,24 % líneas |
-| Cobertura Rust (servicio) | 95,65 % líneas |
+| Cobertura Rust (total) | 95,31 % líneas |
+| Cobertura Rust (servicio) | 95,73 % líneas |
 | Cobertura Rust (comandos) | 94,98 % líneas |
 | Cobertura Rust (DB) | 99,42 % líneas |
 | Cobertura web | 87,98 % líneas, 79,60 % ramas |
@@ -109,7 +109,7 @@ Sin P0. El revisor encontró 2 P1, 4 P2 y 7 P3; los P1/P2 y los P3 relevantes se
 | ID | Hallazgo | Resolución |
 |---|---|---|
 | P1-1 | Fin de ocurrencia en hueco DST rompía la consulta | La ocurrencia sin inicio válido se omite; si el fin cae en el hueco se conserva la duración real. Prueba NY 01:30–02:30. |
-| P1-2 | «Todas» por defecto reescribía la serie con la instancia | Alcance por defecto «esta vez»; al elegir «todas» el editor usa el inicio/fin/calendario/zona del maestro (`series*`). Pruebas UI de ambos alcances. |
+| P1-2 | «Todas» por defecto reescribía la serie con la instancia | Alcance por defecto «esta vez»; al elegir «todas» el editor usa el inicio/fin/calendario/zona del maestro (`series*`). Editar solo textos conserva excepciones; mover la serie las limpia. Pruebas UI y de servicio. |
 | P2-1 | Borrar calendario con override ocultaba la instancia | `delete_calendar` cuenta también overrides activos. Test. |
 | P2-2 | Mover una ocurrencia con UNTIL fallaba | La excepción no valida el RRULE contra su nueva fecha; se conserva la regla del maestro. Test. |
 | P2-3 | Todo el día en medianoche DST se rechazaba | El ancla RRULE solo se calcula si hay regla. Test Santiago/La Habana. |

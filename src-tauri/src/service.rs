@@ -801,7 +801,11 @@ fn normalize_event(
         let end_dt = end
             .and_hms_opt(0, 0, 0)
             .ok_or(ServiceError::InvalidEventTime)?;
-        let rrule = recurrence_for_event(input.rrule.as_deref(), timezone, start_dt)?;
+        let rrule = recurrence_for_event(
+            input.rrule.as_deref(),
+            timezone,
+            start_dt + chrono::Duration::hours(12),
+        )?;
 
         return Ok(StoredEvent {
             rrule,
@@ -1120,7 +1124,14 @@ fn expand_recurring(
         base_end - base_start
     };
 
-    let dt_start = to_rrule_tz(timezone, start_local).ok_or(ServiceError::InvalidEventTime)?;
+    // Para todo el día se ancla a mediodía: la medianoche local puede no
+    // existir en zonas con cambio de hora a las 00:00.
+    let rule_anchor = if master.all_day {
+        start_local + chrono::Duration::hours(12)
+    } else {
+        start_local
+    };
+    let dt_start = to_rrule_tz(timezone, rule_anchor).ok_or(ServiceError::InvalidEventTime)?;
     let rule_text = master
         .rrule
         .as_deref()
@@ -1332,7 +1343,13 @@ pub fn update_event(
     input: &EventInput,
 ) -> Result<Event, ServiceError> {
     let user_id = local_user_id(conn)?.ok_or(ServiceError::NotOnboarded)?;
+    let previous = get_event(conn, id)?.ok_or(ServiceError::EventNotFound)?;
     let stored = normalize_event(conn, &user_id, input)?;
+    let recurrence_changed = previous.rrule != stored.rrule
+        || previous.start_local != stored.start_local
+        || previous.end_local != stored.end_local
+        || previous.timezone != stored.timezone
+        || previous.all_day != stored.all_day;
 
     let tx = conn.transaction()?;
     let updated = tx.execute(
@@ -1365,10 +1382,13 @@ pub fn update_event(
         return Err(ServiceError::EventNotFound);
     }
 
-    // Editar «todas» reinicia las excepciones: las claves de ocurrencia
-    // cambian con la nueva regla y las antiguas quedarían huérfanas.
-    tx.execute("DELETE FROM event_overrides WHERE event_id = ?1", [id])?;
-    tx.execute("DELETE FROM event_exdates WHERE event_id = ?1", [id])?;
+    // Si cambia la regla o el ancla temporal, las claves de ocurrencia dejan
+    // de ser válidas y las excepciones quedarían huérfanas. Si solo cambian
+    // título/textos, se conservan.
+    if recurrence_changed {
+        tx.execute("DELETE FROM event_overrides WHERE event_id = ?1", [id])?;
+        tx.execute("DELETE FROM event_exdates WHERE event_id = ?1", [id])?;
+    }
 
     tx.commit()?;
 
@@ -2567,14 +2587,26 @@ mod tests {
         delete_event_occurrence(&mut conn, &master.id, "2026-12-15T09:00:00").expect("excluir");
 
         let mut input = event_input(&calendar.id);
+        input.title = "Serie renombrada".into();
         input.start = "2026-12-14T09:00".into();
         input.end = "2026-12-14T10:00".into();
         input.rrule = Some("FREQ=DAILY;COUNT=3".into());
-        update_event(&mut conn, &master.id, &input).expect("editar todas");
+        update_event(&mut conn, &master.id, &input).expect("editar título");
 
         let (start, end) = range_for("2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z");
         let events = list_events(&conn, &start, &end, "America/Mexico_City").expect("listar");
-        assert_eq!(events.len(), 3);
+        assert_eq!(events.len(), 2, "cambiar solo el título conserva el EXDATE");
+
+        input.start = "2026-12-14T10:00".into();
+        input.end = "2026-12-14T11:00".into();
+        update_event(&mut conn, &master.id, &input).expect("mover serie");
+
+        let events = list_events(&conn, &start, &end, "America/Mexico_City").expect("listar");
+        assert_eq!(
+            events.len(),
+            3,
+            "mover la serie limpia excepciones obsoletas"
+        );
     }
 
     #[test]
@@ -2982,6 +3014,32 @@ mod tests {
         input.timezone = "America/Santiago".into();
 
         create_event(&mut conn, &input).expect("crear todo el día");
+    }
+
+    #[test]
+    fn serie_de_todo_el_dia_en_medianoche_dst() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let mut input = recurring_input(
+            &calendar.id,
+            "2026-09-06",
+            "2026-09-07",
+            "FREQ=DAILY;COUNT=2",
+        );
+        input.all_day = true;
+        input.timezone = "America/Santiago".into();
+        create_event(&mut conn, &input).expect("crear serie");
+
+        let events = list_events(
+            &conn,
+            "2026-09-05T00:00:00Z",
+            "2026-09-09T00:00:00Z",
+            "America/Santiago",
+        )
+        .expect("listar");
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].start_local, "2026-09-06");
+        assert_eq!(events[1].start_local, "2026-09-07");
     }
 
     #[test]

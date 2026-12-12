@@ -86,7 +86,7 @@ Reglas comunes a todas las tablas sincronizables:
 | `deleted_at` | TEXT NULL | Tombstone para sync/undo |
 | `origin` | TEXT | `local`, `import`, `sync` |
 
-Tablas previstas: `users`, `accounts`, `calendars`, `events`, `event_overrides`, `tasks`, `reminders`, `alarm_jobs`, `settings`, `search_index` (FTS5).
+Tablas previstas: `users`, `accounts`, `calendars`, `events`, `event_overrides`, `event_exdates`, `tasks`, `reminders`, `alarm_jobs`, `settings`, `search_index` (FTS5).
 
 Fechas:
 
