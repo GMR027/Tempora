@@ -1,0 +1,16 @@
+    Blocking waiting for file lock on package cache
+    Finished `release` profile [optimized] target(s) in 0.70s
+     Running unittests src/lib.rs (src-tauri/target/release/build/tempora/c8fc097acd2f5e38/out/tempora_lib-c8fc097acd2f5e38)
+
+running 1 test
+consulta de rango con 10 000 eventos: 1.191855ms
+test service::tests::consulta_de_rango_con_diez_mil_eventos ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 41 filtered out; finished in 0.09s
+
+     Running unittests src/main.rs (src-tauri/target/release/build/tempora/bcb0872789be2ff8/out/tempora-bcb0872789be2ff8)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

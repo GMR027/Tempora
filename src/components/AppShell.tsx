@@ -1,26 +1,68 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { CalendarRef as FullCalendarRef } from "@fullcalendar/react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import { commands, type Bootstrap, type Calendar } from "../bindings";
+import { commands, type Bootstrap, type Calendar, type Event, type EventInput } from "../bindings";
 import { bootstrapQueryKey, errorMessage, WEEK_START_OPTIONS } from "../lib/app";
+import { defaultEventTimes } from "../lib/dates";
 import CalendarForm from "./CalendarForm";
+import CalendarView, { type ViewEvent } from "./CalendarView";
+import EventEditor from "./EventEditor";
 
 type Mode = { kind: "create" } | { kind: "edit"; calendar: Calendar } | null;
+type EditorState =
+  | { mode: "create"; start: string; end: string; allDay: boolean }
+  | { mode: "edit"; event: Event }
+  | null;
+
+function eventToInput(
+  event: Event,
+  overrides: Partial<Pick<EventInput, "start" | "end" | "allDay">> = {},
+): EventInput {
+  return {
+    calendarId: event.calendarId,
+    title: event.title,
+    description: event.description,
+    location: event.location,
+    url: event.url,
+    start: overrides.start ?? event.startLocal,
+    end: overrides.end ?? event.endLocal,
+    allDay: overrides.allDay ?? event.allDay,
+    timezone: event.timezone,
+    status: event.status,
+  };
+}
 
 export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
   const queryClient = useQueryClient();
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: bootstrapQueryKey });
+  const calendarRef = useRef<FullCalendarRef | null>(null);
+  const newCalendarButtonRef = useRef<HTMLButtonElement>(null);
 
   const [mode, setMode] = useState<Mode>(null);
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
-  const newButtonRef = useRef<HTMLButtonElement>(null);
+  const [editor, setEditor] = useState<EditorState>(null);
+  const [range, setRange] = useState<{ startUtc: string; endUtc: string } | null>(null);
+
+  const invalidateCalendars = () => queryClient.invalidateQueries({ queryKey: bootstrapQueryKey });
+  const invalidateEvents = () => queryClient.invalidateQueries({ queryKey: ["events"] });
+
+  const eventsQuery = useQuery({
+    queryKey: ["events", range?.startUtc, range?.endUtc],
+    queryFn: async () => {
+      if (!range) {
+        return [];
+      }
+      return commands.listEvents(range.startUtc, range.endUtc);
+    },
+    enabled: Boolean(range),
+  });
 
   const create = useMutation({
     mutationFn: ({ name, color }: { name: string; color: string }) =>
       commands.createCalendar(name, color),
     onSuccess: async () => {
       closeForm();
-      await invalidate();
+      await invalidateCalendars();
     },
   });
 
@@ -29,75 +71,199 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
       commands.updateCalendar(calendar.id, calendar.name, calendar.color),
     onSuccess: async () => {
       closeForm();
-      await invalidate();
+      await invalidateCalendars();
     },
   });
 
   const visibility = useMutation({
     mutationFn: ({ id, visible }: { id: string; visible: boolean }) =>
       commands.setCalendarVisible(id, visible),
-    onSuccess: invalidate,
+    onSuccess: invalidateCalendars,
   });
 
   const remove = useMutation({
     mutationFn: (id: string) => commands.deleteCalendar(id),
     onSuccess: async () => {
       setConfirmingDelete(null);
-      await invalidate();
-      focusNewButton();
+      await invalidateCalendars();
+      focusNewCalendarButton();
     },
+  });
+
+  const createEvent = useMutation({
+    mutationFn: (input: EventInput) => commands.createEvent(input),
+    onSuccess: invalidateEvents,
+  });
+
+  const updateEvent = useMutation({
+    mutationFn: ({ id, input }: { id: string; input: EventInput }) =>
+      commands.updateEvent(id, input),
+    onSuccess: invalidateEvents,
+  });
+
+  const moveEvent = useMutation({
+    mutationFn: ({ id, input }: { id: string; input: EventInput }) =>
+      commands.updateEvent(id, input),
+    onSuccess: invalidateEvents,
+  });
+
+  const removeEvent = useMutation({
+    mutationFn: (id: string) => commands.deleteEvent(id),
+    onSuccess: invalidateEvents,
   });
 
   const operationError = remove.error ?? visibility.error;
 
-  function openCreate() {
-    create.reset();
-    update.reset();
-    setMode({ kind: "create" });
-  }
-
-  function openEdit(calendar: Calendar) {
-    create.reset();
-    update.reset();
-    setMode({ kind: "edit", calendar });
-  }
-
-  function focusNewButton() {
-    requestAnimationFrame(() => newButtonRef.current?.focus());
+  function focusNewCalendarButton() {
+    requestAnimationFrame(() => newCalendarButtonRef.current?.focus());
   }
 
   function closeForm() {
     create.reset();
     update.reset();
     setMode(null);
-    focusNewButton();
+    focusNewCalendarButton();
   }
 
+  function openCreateCalendar() {
+    create.reset();
+    update.reset();
+    setMode({ kind: "create" });
+  }
+
+  function openEditCalendar(calendar: Calendar) {
+    create.reset();
+    update.reset();
+    setMode({ kind: "edit", calendar });
+  }
+
+  const openCreateEventNow = useCallback(() => {
+    const times = defaultEventTimes();
+    setEditor({ mode: "create", start: times.start, end: times.end, allDay: false });
+  }, []);
+
+  function openEditorForSelection(start: string, end: string, allDay: boolean) {
+    setEditor({ mode: "create", start, end, allDay });
+  }
+
+  function openEditorForEvent(id: string) {
+    const event = (eventsQuery.data ?? []).find((candidate) => candidate.id === id);
+    if (event) {
+      setEditor({ mode: "edit", event });
+    }
+  }
+
+  function handleEventChange(id: string, start: string, end: string, allDay: boolean) {
+    const event = (eventsQuery.data ?? []).find((candidate) => candidate.id === id);
+    if (!event) {
+      return;
+    }
+    moveEvent.mutate({
+      id,
+      input: eventToInput(event, { start, end, allDay }),
+    });
+  }
+
+  const handleRangeChange = useCallback((startUtc: string, endUtc: string) => {
+    setRange((previous) =>
+      previous?.startUtc === startUtc && previous?.endUtc === endUtc
+        ? previous
+        : { startUtc, endUtc },
+    );
+  }, []);
+
+  async function saveEvent(input: EventInput) {
+    if (editor?.mode === "edit") {
+      await updateEvent.mutateAsync({ id: editor.event.id, input });
+    } else {
+      await createEvent.mutateAsync(input);
+    }
+  }
+
+  async function deleteCurrentEvent() {
+    if (editor?.mode === "edit") {
+      await removeEvent.mutateAsync(editor.event.id);
+    }
+  }
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable='true']") || editor) {
+        return;
+      }
+
+      if (event.key.toLowerCase() === "n") {
+        event.preventDefault();
+        openCreateEventNow();
+      } else if (event.key.toLowerCase() === "t") {
+        event.preventDefault();
+        calendarRef.current?.getApi().today();
+      }
+    }
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [editor, openCreateEventNow]);
+
+  const calendarsById = new Map(bootstrap.calendars.map((calendar) => [calendar.id, calendar]));
+  const viewEvents: ViewEvent[] = (eventsQuery.data ?? [])
+    .filter((event) => calendarsById.get(event.calendarId)?.visible)
+    .map((event) => {
+      const color = calendarsById.get(event.calendarId)?.color ?? "#4f46e5";
+      return {
+        id: event.id,
+        title: event.title,
+        start: event.start,
+        end: event.end,
+        allDay: event.allDay,
+        backgroundColor: color,
+        borderColor: color,
+      };
+    });
+
+  const visibleCalendars = bootstrap.calendars.filter((calendar) => calendar.visible);
+  const editorDefaults =
+    editor?.mode === "create"
+      ? { start: editor.start, end: editor.end, allDay: editor.allDay }
+      : { start: "", end: "", allDay: false };
+
   return (
-    <div className="flex min-h-screen flex-col bg-neutral-950 text-neutral-100">
+    <div className="flex h-screen flex-col bg-neutral-950 text-neutral-100">
       <header className="flex items-baseline justify-between border-b border-neutral-800 px-6 py-4">
         <div>
           <h1 className="text-xl font-semibold">Tempora</h1>
-          <p className="text-xs tracking-widest text-neutral-500 uppercase">F1 · Calendarios</p>
+          <p className="text-xs tracking-widest text-neutral-500 uppercase">
+            F2 · Eventos y vistas
+          </p>
         </div>
-        <p className="text-xs text-neutral-500">
-          {bootstrap.settings.timezone} · semana empieza en{" "}
-          {WEEK_START_OPTIONS.find((option) => option.value === bootstrap.settings.weekStart)
-            ?.label ?? "Lunes"}
-        </p>
+        <div className="flex items-center gap-3">
+          <p className="hidden text-xs text-neutral-500 sm:block">
+            {bootstrap.settings.timezone} · semana empieza en{" "}
+            {WEEK_START_OPTIONS.find((option) => option.value === bootstrap.settings.weekStart)
+              ?.label ?? "Lunes"}
+          </p>
+          <button
+            className="rounded bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white"
+            onClick={openCreateEventNow}
+            type="button"
+          >
+            Nuevo evento
+          </button>
+        </div>
       </header>
 
-      <div className="flex flex-1">
+      <div className="flex min-h-0 flex-1">
         <aside
           aria-label="Calendarios"
-          className="w-80 shrink-0 space-y-4 border-r border-neutral-800 p-4"
+          className="w-80 shrink-0 space-y-4 overflow-y-auto border-r border-neutral-800 p-4"
         >
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-medium">Calendarios</h2>
             <button
               className="rounded border border-neutral-600 px-2 py-1 text-xs"
-              onClick={openCreate}
-              ref={newButtonRef}
+              onClick={openCreateCalendar}
+              ref={newCalendarButtonRef}
               type="button"
             >
               Nuevo calendario
@@ -134,7 +300,7 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
                   <button
                     aria-label={`Editar ${calendar.name}`}
                     className="text-xs text-neutral-400 hover:text-neutral-100"
-                    onClick={() => openEdit(calendar)}
+                    onClick={() => openEditCalendar(calendar)}
                     type="button"
                   >
                     Editar
@@ -177,7 +343,7 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
                       onClick={() => {
                         remove.reset();
                         setConfirmingDelete(null);
-                        focusNewButton();
+                        focusNewCalendarButton();
                       }}
                       type="button"
                     >
@@ -217,31 +383,57 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
           <p className="text-xs text-neutral-600">
             {bootstrap.calendars.length} de 50 calendarios. La visibilidad se guarda al instante.
           </p>
+
+          <p className="text-xs text-neutral-600">
+            Atajos: <kbd>N</kbd> nuevo evento, <kbd>T</kbd> hoy.
+          </p>
         </aside>
 
-        <main className="flex flex-1 items-center justify-center p-8">
-          <section className="max-w-md text-center" aria-labelledby="empty-title">
-            <h2 className="text-2xl font-semibold" id="empty-title">
-              Tu calendario está listo
-            </h2>
-            <p className="mt-3 text-sm text-neutral-400">
-              Crea, oculta y edita tus calendarios desde la barra lateral. Los eventos y las vistas
-              llegan en F2.
+        <main className="flex min-w-0 flex-1 flex-col gap-2 overflow-hidden p-4">
+          {moveEvent.error ? (
+            <p className="text-xs text-red-400" role="alert">
+              No se pudo mover el evento: {errorMessage(moveEvent.error)}
             </p>
-            <dl className="mt-6 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-left text-xs text-neutral-500">
-              <dt>Zona horaria</dt>
-              <dd>{bootstrap.settings.timezone}</dd>
-              <dt>Primer día</dt>
-              <dd>
-                {WEEK_START_OPTIONS.find((option) => option.value === bootstrap.settings.weekStart)
-                  ?.label ?? "Lunes"}
-              </dd>
-              <dt>Calendarios visibles</dt>
-              <dd>{bootstrap.calendars.filter((calendar) => calendar.visible).length}</dd>
-            </dl>
-          </section>
+          ) : null}
+          {eventsQuery.isError ? (
+            <p className="text-xs text-red-400" role="alert">
+              No se pudieron cargar los eventos: {errorMessage(eventsQuery.error)}
+            </p>
+          ) : null}
+          {visibleCalendars.length === 0 ? (
+            <p className="text-xs text-amber-400">
+              Todos los calendarios están ocultos; activa alguno para ver sus eventos.
+            </p>
+          ) : null}
+
+          <div className="min-h-0 flex-1">
+            <CalendarView
+              calendarRef={calendarRef}
+              events={viewEvents}
+              firstDay={bootstrap.settings.weekStart}
+              onEventChange={handleEventChange}
+              onEventClick={openEditorForEvent}
+              onRangeChange={handleRangeChange}
+              onSelect={openEditorForSelection}
+            />
+          </div>
         </main>
       </div>
+
+      {editor ? (
+        <EventEditor
+          calendars={bootstrap.calendars}
+          defaultAllDay={editorDefaults.allDay}
+          defaultEnd={editorDefaults.end}
+          defaultStart={editorDefaults.start}
+          defaultTimezone={bootstrap.settings.timezone}
+          event={editor.mode === "edit" ? editor.event : undefined}
+          mode={editor.mode}
+          onClose={() => setEditor(null)}
+          onDelete={editor.mode === "edit" ? deleteCurrentEvent : undefined}
+          onSave={saveEvent}
+        />
+      ) : null}
     </div>
   );
 }

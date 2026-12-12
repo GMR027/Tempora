@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import App from "./App";
-import type { Bootstrap, Calendar } from "./bindings";
+import type { Bootstrap, Calendar, Event as CalendarEvent } from "./bindings";
 
 const api = vi.hoisted(() => ({
   bootstrap: vi.fn(),
@@ -14,9 +14,49 @@ const api = vi.hoisted(() => ({
   setCalendarVisible: vi.fn(),
   deleteCalendar: vi.fn(),
   updateSettings: vi.fn(),
+  listEvents: vi.fn(),
+  createEvent: vi.fn(),
+  updateEvent: vi.fn(),
+  deleteEvent: vi.fn(),
 }));
 
 vi.mock("./bindings", () => ({ commands: api }));
+
+vi.mock("./components/CalendarView", () => ({
+  default: ({
+    events,
+    onEventClick,
+    onEventChange,
+    onRangeChange,
+  }: {
+    events: Array<{ id: string; title: string }>;
+    onEventClick: (id: string) => void;
+    onEventChange: (id: string, start: string, end: string, allDay: boolean) => void;
+    onRangeChange: (start: string, end: string) => void;
+  }) => (
+    <div>
+      <button
+        onClick={() => onRangeChange("2026-12-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z")}
+        type="button"
+      >
+        Cargar rango
+      </button>
+      <button
+        onClick={() =>
+          onEventChange(events[0]?.id ?? "", "2026-12-15T09:00", "2026-12-15T10:00", false)
+        }
+        type="button"
+      >
+        Mover evento
+      </button>
+      {events.map((event) => (
+        <button key={event.id} onClick={() => onEventClick(event.id)} type="button">
+          {event.title}
+        </button>
+      ))}
+    </div>
+  ),
+}));
 
 const personal: Calendar = {
   id: "c-personal",
@@ -48,6 +88,22 @@ const onboarding: Bootstrap = {
   settings: { timezone: "UTC", weekStart: 1 },
 };
 
+const meeting: CalendarEvent = {
+  id: "e-meeting",
+  calendarId: "c-personal",
+  title: "Reunión",
+  description: "Sala 1",
+  location: "Oficina",
+  url: "",
+  start: "2026-12-14T16:00:00Z",
+  end: "2026-12-14T17:00:00Z",
+  startLocal: "2026-12-14T10:00:00",
+  endLocal: "2026-12-14T11:00:00",
+  allDay: false,
+  timezone: "America/Mexico_City",
+  status: "confirmed",
+};
+
 function renderApp() {
   const client = new QueryClient({
     defaultOptions: {
@@ -74,6 +130,14 @@ describe("App F1", () => {
     api.updateCalendar.mockResolvedValue(personal);
     api.setCalendarVisible.mockResolvedValue(personal);
     api.deleteCalendar.mockResolvedValue(null);
+    api.listEvents.mockResolvedValue([]);
+    api.createEvent.mockImplementation((input: { title: string }) =>
+      Promise.resolve({ ...meeting, title: input.title }),
+    );
+    api.updateEvent.mockImplementation((id: string, input: { title: string }) =>
+      Promise.resolve({ ...meeting, id, title: input.title }),
+    );
+    api.deleteEvent.mockResolvedValue(null);
   });
 
   it("muestra el estado de carga", () => {
@@ -109,7 +173,7 @@ describe("App F1", () => {
     await waitFor(() => {
       expect(api.completeOnboarding).toHaveBeenCalledWith("Europe/Madrid", 0);
     });
-    expect(await screen.findByText("Tu calendario está listo")).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Nuevo evento" })).toBeVisible();
   });
 
   it("muestra el error del onboarding", async () => {
@@ -186,6 +250,111 @@ describe("App F1", () => {
     await waitFor(() => {
       expect(api.updateCalendar).toHaveBeenCalledWith("c-work", "Trabajo remoto", "#0ea5e9");
     });
+  });
+
+  it("carga eventos del rango y abre el editor", async () => {
+    api.listEvents.mockResolvedValue([meeting]);
+    const user = userEvent.setup();
+
+    renderApp();
+
+    await user.click(await screen.findByRole("button", { name: "Cargar rango" }));
+
+    await waitFor(() => {
+      expect(api.listEvents).toHaveBeenCalledWith(
+        "2026-12-01T00:00:00.000Z",
+        "2027-01-01T00:00:00.000Z",
+      );
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Reunión" }));
+    expect(await screen.findByRole("dialog", { name: "Editar evento" })).toBeVisible();
+
+    const title = screen.getByLabelText("Título");
+    await user.clear(title);
+    await user.type(title, "Reunión movida");
+    await user.click(screen.getByRole("button", { name: "Guardar evento" }));
+
+    await waitFor(() => {
+      expect(api.updateEvent).toHaveBeenCalledWith(
+        "e-meeting",
+        expect.objectContaining({ title: "Reunión movida" }),
+      );
+    });
+  });
+
+  it("crea un evento y lo cierra al guardar", async () => {
+    const user = userEvent.setup();
+
+    renderApp();
+
+    await user.click(await screen.findByRole("button", { name: "Nuevo evento" }));
+    expect(screen.getByRole("dialog", { name: "Nuevo evento" })).toBeVisible();
+    expect(screen.getByLabelText("Título")).toHaveFocus();
+
+    await user.type(screen.getByLabelText("Título"), "Cita médica");
+    await user.click(screen.getByRole("button", { name: "Guardar evento" }));
+
+    await waitFor(() => {
+      expect(api.createEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Cita médica",
+          calendarId: "c-personal",
+          timezone: "America/Mexico_City",
+          allDay: false,
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+  });
+
+  it("mueve un evento desde la vista", async () => {
+    api.listEvents.mockResolvedValue([meeting]);
+    const user = userEvent.setup();
+
+    renderApp();
+
+    await user.click(await screen.findByRole("button", { name: "Cargar rango" }));
+    await user.click(await screen.findByRole("button", { name: "Mover evento" }));
+
+    await waitFor(() => {
+      expect(api.updateEvent).toHaveBeenCalledWith(
+        "e-meeting",
+        expect.objectContaining({
+          start: "2026-12-15T09:00",
+          end: "2026-12-15T10:00",
+        }),
+      );
+    });
+  });
+
+  it("elimina un evento con confirmación", async () => {
+    api.listEvents.mockResolvedValue([meeting]);
+    const user = userEvent.setup();
+
+    renderApp();
+
+    await user.click(await screen.findByRole("button", { name: "Cargar rango" }));
+    await user.click(await screen.findByRole("button", { name: "Reunión" }));
+    await user.click(screen.getByRole("button", { name: "Eliminar" }));
+    await user.click(screen.getByRole("button", { name: "Sí" }));
+
+    await waitFor(() => {
+      expect(api.deleteEvent).toHaveBeenCalledWith("e-meeting");
+    });
+  });
+
+  it("abre el editor con el atajo N", async () => {
+    const user = userEvent.setup();
+
+    renderApp();
+
+    await screen.findByRole("button", { name: "Nuevo evento" });
+    await user.keyboard("n");
+
+    expect(await screen.findByRole("dialog", { name: "Nuevo evento" })).toBeVisible();
   });
 
   it("pide confirmación antes de eliminar y muestra el error del último calendario", async () => {

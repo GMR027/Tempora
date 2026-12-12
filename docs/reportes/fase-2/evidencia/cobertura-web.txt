@@ -1,0 +1,18 @@
+  CalendarView.tsx |       0 |        0 |       0 |       0 | 45-96                                                   
+  EventEditor.tsx  |   50.74 |     70.9 |    40.9 |      50 | 65-73,97-114,129-130,168,184,198-321                    
+  Onboarding.tsx   |      95 |       75 |     100 |      95 | 16                                                      
+ src/lib           |   65.21 |    72.72 |      50 |   65.21 |                                                         
+  app.ts           |    87.5 |    77.77 |     100 |    87.5 | 29                                                      
+  dates.ts         |   53.33 |       50 |   42.85 |   53.33 | 12-26,34                                                
+-------------------|---------|----------|---------|---------|---------------------------------------------------------
+
+=============================== Coverage summary ===============================
+Statements   : 67.3% ( 177/263 )
+Branches     : 60.1% ( 110/183 )
+Functions    : 66.01% ( 68/103 )
+Lines        : 66.53% ( 169/254 )
+================================================================================
+ERROR: Coverage for lines (66.53%) does not meet global threshold (75%)
+ERROR: Coverage for functions (66.01%) does not meet global threshold (75%)
+ERROR: Coverage for statements (67.3%) does not meet global threshold (75%)
+ERROR: Coverage for branches (60.1%) does not meet global threshold (75%)

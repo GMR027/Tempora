@@ -27,3 +27,42 @@ pub struct Bootstrap {
     pub calendars: Vec<Calendar>,
     pub settings: Settings,
 }
+
+/// Entrada del editor de eventos.
+///
+/// `start`/`end` son fechas `YYYY-MM-DD` si el evento es de todo el día, o
+/// horas locales `YYYY-MM-DDTHH:MM[:SS]` en `timezone` si tiene hora.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct EventInput {
+    pub calendar_id: String,
+    pub title: String,
+    pub description: String,
+    pub location: String,
+    pub url: String,
+    pub start: String,
+    pub end: String,
+    pub all_day: bool,
+    pub timezone: String,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Event {
+    pub id: String,
+    pub calendar_id: String,
+    pub title: String,
+    pub description: String,
+    pub location: String,
+    pub url: String,
+    /// UTC para eventos con hora; fecha para todo el día.
+    pub start: String,
+    pub end: String,
+    /// Hora local del evento o fecha si es de todo el día.
+    pub start_local: String,
+    pub end_local: String,
+    pub all_day: bool,
+    pub timezone: String,
+    pub status: String,
+}

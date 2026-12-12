@@ -1,0 +1,332 @@
+import { useState } from "react";
+
+import type { Calendar, Event, EventInput } from "../bindings";
+import { errorMessage } from "../lib/app";
+import { addDays, formatDate } from "../lib/dates";
+
+type Props = {
+  mode: "create" | "edit";
+  event?: Event;
+  defaultStart: string;
+  defaultEnd: string;
+  defaultAllDay: boolean;
+  calendars: Calendar[];
+  defaultTimezone: string;
+  onClose: () => void;
+  onSave: (input: EventInput) => Promise<unknown>;
+  onDelete?: () => Promise<unknown>;
+};
+
+const STATUS_OPTIONS = [
+  { value: "confirmed", label: "Confirmado" },
+  { value: "tentative", label: "Tentativo" },
+  { value: "cancelled", label: "Cancelado" },
+] as const;
+
+export default function EventEditor({
+  mode,
+  event,
+  defaultStart,
+  defaultEnd,
+  defaultAllDay,
+  calendars,
+  defaultTimezone,
+  onClose,
+  onSave,
+  onDelete,
+}: Props) {
+  const firstCalendar =
+    calendars.find((calendar) => calendar.visible)?.id ?? calendars[0]?.id ?? "";
+  const [calendarId, setCalendarId] = useState(event?.calendarId ?? firstCalendar);
+  const [title, setTitle] = useState(event?.title ?? "");
+  const [description, setDescription] = useState(event?.description ?? "");
+  const [location, setLocation] = useState(event?.location ?? "");
+  const [url, setUrl] = useState(event?.url ?? "");
+  const [allDay, setAllDay] = useState(event?.allDay ?? defaultAllDay);
+  const [start, setStart] = useState(() => {
+    if (event) {
+      return event.allDay ? event.startLocal.slice(0, 10) : event.startLocal.slice(0, 16);
+    }
+    return defaultStart;
+  });
+  const [end, setEnd] = useState(() => {
+    if (event) {
+      return event.allDay ? event.endLocal.slice(0, 10) : event.endLocal.slice(0, 16);
+    }
+    return defaultEnd;
+  });
+  const [timezone, setTimezone] = useState(event?.timezone ?? defaultTimezone);
+  const [status, setStatus] = useState(event?.status ?? "confirmed");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  function toggleAllDay(checked: boolean) {
+    setAllDay(checked);
+    if (checked) {
+      const date = start.slice(0, 10);
+      setStart(date);
+      setEnd(formatDate(addDays(new Date(`${date}T00:00:00`), 1)));
+    } else {
+      const date = start.slice(0, 10);
+      setStart(`${date}T09:00`);
+      setEnd(`${date}T10:00`);
+    }
+  }
+
+  async function handleSubmit(formEvent: React.FormEvent<HTMLFormElement>) {
+    formEvent.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      await onSave({
+        calendarId,
+        title,
+        description,
+        location,
+        url,
+        start,
+        end,
+        allDay,
+        timezone,
+        status,
+      });
+      setBusy(false);
+      onClose();
+    } catch (cause) {
+      setError(errorMessage(cause));
+      setBusy(false);
+    }
+  }
+
+  async function handleDelete() {
+    if (!onDelete) {
+      return;
+    }
+    setError(null);
+    setBusy(true);
+    try {
+      await onDelete();
+      setBusy(false);
+      onClose();
+    } catch (cause) {
+      setError(errorMessage(cause));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div
+      aria-label={mode === "create" ? "Nuevo evento" : "Editar evento"}
+      aria-modal="true"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-6"
+      role="dialog"
+    >
+      <form
+        className="w-full max-w-2xl space-y-4 rounded-lg border border-neutral-700 bg-neutral-900 p-6 text-neutral-100"
+        onKeyDown={(event_) => {
+          if (event_.key === "Escape" && !busy) {
+            event_.preventDefault();
+            onClose();
+          }
+        }}
+        onSubmit={handleSubmit}
+      >
+        <header className="flex items-start justify-between gap-4">
+          <h2 className="text-lg font-semibold">
+            {mode === "create" ? "Nuevo evento" : "Editar evento"}
+          </h2>
+          <button
+            aria-label="Cerrar"
+            className="rounded border border-neutral-600 px-2 py-1 text-xs"
+            onClick={onClose}
+            type="button"
+          >
+            Cerrar
+          </button>
+        </header>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="block text-sm sm:col-span-2">
+            <span className="mb-1 block text-neutral-300">Título</span>
+            <input
+              aria-label="Título"
+              autoFocus
+              className="w-full rounded border border-neutral-600 bg-neutral-950 px-3 py-2"
+              maxLength={200}
+              onChange={(event_) => setTitle(event_.target.value)}
+              required
+              value={title}
+            />
+          </label>
+
+          <label className="block text-sm">
+            <span className="mb-1 block text-neutral-300">Calendario</span>
+            <select
+              aria-label="Calendario"
+              className="w-full rounded border border-neutral-600 bg-neutral-950 px-3 py-2"
+              onChange={(event_) => setCalendarId(event_.target.value)}
+              value={calendarId}
+            >
+              {calendars.map((calendar) => (
+                <option key={calendar.id} value={calendar.id}>
+                  {calendar.name}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="block text-sm">
+            <span className="mb-1 block text-neutral-300">Estado</span>
+            <select
+              aria-label="Estado"
+              className="w-full rounded border border-neutral-600 bg-neutral-950 px-3 py-2"
+              onChange={(event_) => setStatus(event_.target.value)}
+              value={status}
+            >
+              {STATUS_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="flex items-center gap-2 text-sm sm:col-span-2">
+            <input
+              checked={allDay}
+              onChange={(event_) => toggleAllDay(event_.target.checked)}
+              type="checkbox"
+            />
+            Todo el día
+          </label>
+
+          <label className="block text-sm">
+            <span className="mb-1 block text-neutral-300">Inicio</span>
+            <input
+              aria-label="Inicio"
+              className="w-full rounded border border-neutral-600 bg-neutral-950 px-3 py-2"
+              onChange={(event_) => setStart(event_.target.value)}
+              required
+              step={allDay ? undefined : 900}
+              type={allDay ? "date" : "datetime-local"}
+              value={start}
+            />
+          </label>
+
+          <label className="block text-sm">
+            <span className="mb-1 block text-neutral-300">Fin</span>
+            <input
+              aria-label="Fin"
+              className="w-full rounded border border-neutral-600 bg-neutral-950 px-3 py-2"
+              onChange={(event_) => setEnd(event_.target.value)}
+              required
+              step={allDay ? undefined : 900}
+              type={allDay ? "date" : "datetime-local"}
+              value={end}
+            />
+          </label>
+
+          <label className="block text-sm">
+            <span className="mb-1 block text-neutral-300">Zona horaria</span>
+            <input
+              aria-label="Zona horaria del evento"
+              className="w-full rounded border border-neutral-600 bg-neutral-950 px-3 py-2"
+              onChange={(event_) => setTimezone(event_.target.value)}
+              required
+              value={timezone}
+            />
+          </label>
+
+          <label className="block text-sm">
+            <span className="mb-1 block text-neutral-300">Ubicación</span>
+            <input
+              aria-label="Ubicación"
+              className="w-full rounded border border-neutral-600 bg-neutral-950 px-3 py-2"
+              maxLength={500}
+              onChange={(event_) => setLocation(event_.target.value)}
+              value={location}
+            />
+          </label>
+
+          <label className="block text-sm sm:col-span-2">
+            <span className="mb-1 block text-neutral-300">URL</span>
+            <input
+              aria-label="URL"
+              className="w-full rounded border border-neutral-600 bg-neutral-950 px-3 py-2"
+              maxLength={2048}
+              onChange={(event_) => setUrl(event_.target.value)}
+              placeholder="https://"
+              value={url}
+            />
+          </label>
+
+          <label className="block text-sm sm:col-span-2">
+            <span className="mb-1 block text-neutral-300">Descripción</span>
+            <textarea
+              aria-label="Descripción"
+              className="min-h-24 w-full rounded border border-neutral-600 bg-neutral-950 px-3 py-2"
+              maxLength={4000}
+              onChange={(event_) => setDescription(event_.target.value)}
+              value={description}
+            />
+          </label>
+        </div>
+
+        {error ? (
+          <p className="text-sm text-red-400" role="alert">
+            {error}
+          </p>
+        ) : null}
+
+        <footer className="flex flex-wrap items-center gap-2">
+          <button
+            className="rounded bg-indigo-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
+            disabled={busy}
+            type="submit"
+          >
+            {busy ? "Guardando…" : "Guardar evento"}
+          </button>
+          <button
+            className="rounded border border-neutral-600 px-3 py-2 text-sm"
+            onClick={onClose}
+            type="button"
+          >
+            Cancelar
+          </button>
+
+          {onDelete ? (
+            confirmDelete ? (
+              <span className="ml-auto flex items-center gap-2 text-xs">
+                ¿Eliminar evento?
+                <button
+                  className="rounded bg-red-700 px-3 py-1.5 text-white"
+                  disabled={busy}
+                  onClick={handleDelete}
+                  type="button"
+                >
+                  Sí
+                </button>
+                <button
+                  className="rounded border border-neutral-600 px-3 py-1.5"
+                  onClick={() => setConfirmDelete(false)}
+                  type="button"
+                >
+                  No
+                </button>
+              </span>
+            ) : (
+              <button
+                className="ml-auto rounded border border-red-800 px-3 py-2 text-sm text-red-400"
+                onClick={() => setConfirmDelete(true)}
+                type="button"
+              >
+                Eliminar
+              </button>
+            )
+          ) : null}
+        </footer>
+      </form>
+    </div>
+  );
+}

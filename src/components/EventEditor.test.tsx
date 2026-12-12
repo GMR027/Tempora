@@ -1,0 +1,168 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+
+import type { Calendar, Event } from "../bindings";
+import EventEditor from "./EventEditor";
+
+const personal: Calendar = {
+  id: "c-personal",
+  name: "Personal",
+  color: "#4f46e5",
+  visible: true,
+  isDefault: true,
+  sortOrder: 0,
+};
+
+const event: Event = {
+  id: "e-1",
+  calendarId: "c-personal",
+  title: "Reunión",
+  description: "",
+  location: "",
+  url: "",
+  start: "2026-12-14T16:00:00Z",
+  end: "2026-12-14T17:00:00Z",
+  startLocal: "2026-12-14T10:00:00",
+  endLocal: "2026-12-14T11:00:00",
+  allDay: false,
+  timezone: "America/Mexico_City",
+  status: "confirmed",
+};
+
+function renderCreate(onSave = vi.fn().mockResolvedValue(undefined)) {
+  const onClose = vi.fn();
+  render(
+    <EventEditor
+      calendars={[personal]}
+      defaultAllDay={false}
+      defaultEnd="2026-12-14T11:00"
+      defaultStart="2026-12-14T10:00"
+      defaultTimezone="UTC"
+      mode="create"
+      onClose={onClose}
+      onSave={onSave}
+    />,
+  );
+  return { onSave, onClose };
+}
+
+describe("EventEditor", () => {
+  it("guarda un evento con los campos del formulario", async () => {
+    const { onSave, onClose } = renderCreate();
+    const user = userEvent.setup();
+
+    await user.type(screen.getByLabelText("Título"), "Cita médica");
+    await user.type(screen.getByLabelText("Ubicación"), "Clínica");
+    await user.click(screen.getByRole("button", { name: "Guardar evento" }));
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith({
+        calendarId: "c-personal",
+        title: "Cita médica",
+        description: "",
+        location: "Clínica",
+        url: "",
+        start: "2026-12-14T10:00",
+        end: "2026-12-14T11:00",
+        allDay: false,
+        timezone: "UTC",
+        status: "confirmed",
+      });
+    });
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("convierte a todo el día y ajusta las fechas", async () => {
+    const { onSave } = renderCreate();
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("checkbox", { name: "Todo el día" }));
+    expect(screen.getByLabelText("Inicio")).toHaveValue("2026-12-14");
+    expect(screen.getByLabelText("Fin")).toHaveValue("2026-12-15");
+
+    await user.type(screen.getByLabelText("Título"), "Puente");
+    await user.click(screen.getByRole("button", { name: "Guardar evento" }));
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({ allDay: true, start: "2026-12-14", end: "2026-12-15" }),
+      );
+    });
+  });
+
+  it("vuelve de todo el día a un rango con hora", async () => {
+    const { onSave } = renderCreate();
+    const user = userEvent.setup();
+    const allDay = screen.getByRole("checkbox", { name: "Todo el día" });
+
+    await user.click(allDay);
+    await user.click(allDay);
+    expect(screen.getByLabelText("Inicio")).toHaveValue("2026-12-14T09:00");
+    expect(screen.getByLabelText("Fin")).toHaveValue("2026-12-14T10:00");
+
+    await user.type(screen.getByLabelText("Título"), "Vuelta");
+    await user.click(screen.getByRole("button", { name: "Guardar evento" }));
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          allDay: false,
+          start: "2026-12-14T09:00",
+          end: "2026-12-14T10:00",
+        }),
+      );
+    });
+  });
+
+  it("muestra el error del backend y no cierra", async () => {
+    const onSave = vi.fn().mockRejectedValue({ message: "las fechas no son válidas" });
+    const { onClose } = renderCreate(onSave);
+    const user = userEvent.setup();
+
+    await user.type(screen.getByLabelText("Título"), "Error");
+    await user.click(screen.getByRole("button", { name: "Guardar evento" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("las fechas no son válidas");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("edita y elimina un evento con confirmación", async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    const onDelete = vi.fn().mockResolvedValue(undefined);
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+
+    render(
+      <EventEditor
+        calendars={[personal]}
+        defaultAllDay={false}
+        defaultEnd=""
+        defaultStart=""
+        defaultTimezone="UTC"
+        event={event}
+        mode="edit"
+        onClose={onClose}
+        onDelete={onDelete}
+        onSave={onSave}
+      />,
+    );
+
+    expect(screen.getByLabelText("Título")).toHaveValue("Reunión");
+    await user.click(screen.getByRole("button", { name: "Eliminar" }));
+    await user.click(screen.getByRole("button", { name: "Sí" }));
+
+    await waitFor(() => {
+      expect(onDelete).toHaveBeenCalledTimes(1);
+    });
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("cierra con Escape", async () => {
+    const { onClose } = renderCreate();
+    const user = userEvent.setup();
+
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalled();
+  });
+});

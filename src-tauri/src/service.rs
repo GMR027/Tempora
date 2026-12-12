@@ -3,13 +3,13 @@
 //! Las comandos Tauri son envoltorios finos; aquí viven validaciones,
 //! transacciones y consultas para poder probarlas sin GUI.
 
-use chrono::{SecondsFormat, Utc};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, SecondsFormat, TimeZone, Utc};
 use chrono_tz::Tz;
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
 use crate::db::DbError;
-use crate::models::{Bootstrap, Calendar, Settings};
+use crate::models::{Bootstrap, Calendar, Event, EventInput, Settings};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServiceError {
@@ -29,8 +29,24 @@ pub enum ServiceError {
     CalendarNotFound,
     #[error("no se puede eliminar el último calendario")]
     LastCalendar,
+    #[error("no se puede eliminar un calendario con eventos")]
+    CalendarHasEvents,
     #[error("has alcanzado el límite de 50 calendarios")]
     TooManyCalendars,
+    #[error("el título del evento no puede estar vacío")]
+    InvalidEventTitle,
+    #[error("el título del evento no puede superar 200 caracteres")]
+    EventTitleTooLong,
+    #[error("{0} es demasiado largo")]
+    EventTextTooLong(&'static str),
+    #[error("las fechas del evento no son válidas")]
+    InvalidEventTime,
+    #[error("el estado del evento no es válido")]
+    InvalidEventStatus,
+    #[error("la URL del evento no es válida")]
+    InvalidEventUrl,
+    #[error("el evento no existe")]
+    EventNotFound,
     #[error(transparent)]
     Db(#[from] DbError),
     #[error(transparent)]
@@ -414,6 +430,15 @@ pub fn delete_calendar(conn: &mut Connection, id: &str) -> Result<(), ServiceErr
         return Err(ServiceError::LastCalendar);
     }
 
+    let events: i64 = tx.query_row(
+        "SELECT count(*) FROM events WHERE calendar_id = ?1 AND deleted_at IS NULL",
+        [id],
+        |row| row.get(0),
+    )?;
+    if events > 0 {
+        return Err(ServiceError::CalendarHasEvents);
+    }
+
     let timestamp = now();
     tx.execute(
         "UPDATE calendars
@@ -504,6 +529,338 @@ fn validate_week_start(week_start: i32) -> Result<(), ServiceError> {
     } else {
         Err(ServiceError::InvalidWeekStart)
     }
+}
+
+struct StoredEvent {
+    title: String,
+    description: String,
+    location: String,
+    url: String,
+    start_utc: String,
+    end_utc: String,
+    start_local: String,
+    end_local: String,
+    timezone: String,
+    all_day: bool,
+    status: String,
+}
+
+fn format_utc(value: DateTime<Utc>) -> String {
+    value.to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+fn format_local(value: NaiveDateTime) -> String {
+    value.format("%Y-%m-%dT%H:%M:%S").to_string()
+}
+
+fn parse_local_datetime(value: &str) -> Result<NaiveDateTime, ServiceError> {
+    for format in ["%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M"] {
+        if let Ok(parsed) = NaiveDateTime::parse_from_str(value, format) {
+            return Ok(parsed);
+        }
+    }
+    Err(ServiceError::InvalidEventTime)
+}
+
+fn parse_date(value: &str) -> Result<NaiveDate, ServiceError> {
+    NaiveDate::parse_from_str(value, "%Y-%m-%d").map_err(|_| ServiceError::InvalidEventTime)
+}
+
+fn to_utc(timezone: Tz, local: NaiveDateTime) -> Option<DateTime<Utc>> {
+    use chrono::LocalResult;
+    match timezone.from_local_datetime(&local) {
+        LocalResult::Single(value) => Some(value.with_timezone(&Utc)),
+        // En el cambio de horario, elegir la primera ocurrencia. F3 refinará
+        // la semántica de zonas y recurrencia.
+        LocalResult::Ambiguous(first, _) => Some(first.with_timezone(&Utc)),
+        LocalResult::None => None,
+    }
+}
+
+fn clean_event_text(value: &str, max: usize, label: &'static str) -> Result<String, ServiceError> {
+    let value = value.trim();
+    if value.chars().count() > max {
+        return Err(ServiceError::EventTextTooLong(label));
+    }
+    if value.chars().any(char::is_control) {
+        return Err(ServiceError::EventTextTooLong(label));
+    }
+    Ok(value.to_string())
+}
+
+fn clean_event_title(value: &str) -> Result<String, ServiceError> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Err(ServiceError::InvalidEventTitle);
+    }
+    if value.chars().count() > 200 {
+        return Err(ServiceError::EventTitleTooLong);
+    }
+    if value.chars().any(char::is_control) {
+        return Err(ServiceError::InvalidEventTitle);
+    }
+    Ok(value.to_string())
+}
+
+fn normalize_event(
+    conn: &Connection,
+    user_id: &str,
+    input: &EventInput,
+) -> Result<StoredEvent, ServiceError> {
+    let title = clean_event_title(&input.title)?;
+    let description = clean_event_text(&input.description, 4000, "la descripción")?;
+    let location = clean_event_text(&input.location, 500, "la ubicación")?;
+    let url = input.url.trim().to_string();
+    if url.chars().count() > 2048
+        || (!url.is_empty() && !(url.starts_with("http://") || url.starts_with("https://"))
+            || url.chars().any(char::is_whitespace))
+    {
+        return Err(ServiceError::InvalidEventUrl);
+    }
+
+    let status = input.status.trim();
+    if !matches!(status, "confirmed" | "tentative" | "cancelled") {
+        return Err(ServiceError::InvalidEventStatus);
+    }
+
+    let calendar_exists: i64 = conn.query_row(
+        "SELECT count(*) FROM calendars
+         WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
+        params![input.calendar_id, user_id],
+        |row| row.get(0),
+    )?;
+    if calendar_exists == 0 {
+        return Err(ServiceError::CalendarNotFound);
+    }
+
+    let timezone_text = input.timezone.trim();
+    let timezone: Tz = timezone_text
+        .parse()
+        .map_err(|_| ServiceError::InvalidTimezone(timezone_text.to_string()))?;
+
+    if input.all_day {
+        let start = parse_date(&input.start)?;
+        let end = parse_date(&input.end)?;
+        if end <= start {
+            return Err(ServiceError::InvalidEventTime);
+        }
+
+        let start_dt = start
+            .and_hms_opt(0, 0, 0)
+            .ok_or(ServiceError::InvalidEventTime)?;
+        let end_dt = end
+            .and_hms_opt(0, 0, 0)
+            .ok_or(ServiceError::InvalidEventTime)?;
+
+        return Ok(StoredEvent {
+            title,
+            description,
+            location,
+            url,
+            start_utc: format_utc(Utc.from_utc_datetime(&start_dt)),
+            end_utc: format_utc(Utc.from_utc_datetime(&end_dt)),
+            start_local: start.format("%Y-%m-%d").to_string(),
+            end_local: end.format("%Y-%m-%d").to_string(),
+            timezone: timezone_text.to_string(),
+            all_day: true,
+            status: status.to_string(),
+        });
+    }
+
+    let start_local = parse_local_datetime(&input.start)?;
+    let end_local = parse_local_datetime(&input.end)?;
+    if end_local <= start_local {
+        return Err(ServiceError::InvalidEventTime);
+    }
+
+    let start_utc = to_utc(timezone, start_local).ok_or(ServiceError::InvalidEventTime)?;
+    let end_utc = to_utc(timezone, end_local).ok_or(ServiceError::InvalidEventTime)?;
+    if end_utc <= start_utc {
+        return Err(ServiceError::InvalidEventTime);
+    }
+
+    Ok(StoredEvent {
+        title,
+        description,
+        location,
+        url,
+        start_utc: format_utc(start_utc),
+        end_utc: format_utc(end_utc),
+        start_local: format_local(start_local),
+        end_local: format_local(end_local),
+        timezone: timezone_text.to_string(),
+        all_day: false,
+        status: status.to_string(),
+    })
+}
+
+fn row_to_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<Event> {
+    let all_day = row.get::<_, i64>(10)? != 0;
+    let start_utc: String = row.get(6)?;
+    let end_utc: String = row.get(7)?;
+    let start_local: String = row.get(8)?;
+    let end_local: String = row.get(9)?;
+
+    Ok(Event {
+        id: row.get(0)?,
+        calendar_id: row.get(1)?,
+        title: row.get(2)?,
+        description: row.get(3)?,
+        location: row.get(4)?,
+        url: row.get(5)?,
+        start: if all_day {
+            start_local.clone()
+        } else {
+            start_utc
+        },
+        end: if all_day { end_local.clone() } else { end_utc },
+        start_local,
+        end_local,
+        all_day,
+        timezone: row.get(11)?,
+        status: row.get(12)?,
+    })
+}
+
+pub fn list_events(
+    conn: &Connection,
+    range_start: &str,
+    range_end: &str,
+) -> Result<Vec<Event>, ServiceError> {
+    let user_id = local_user_id(conn)?.ok_or(ServiceError::NotOnboarded)?;
+    let start = DateTime::parse_from_rfc3339(range_start)
+        .map_err(|_| ServiceError::InvalidEventTime)?
+        .with_timezone(&Utc);
+    let end = DateTime::parse_from_rfc3339(range_end)
+        .map_err(|_| ServiceError::InvalidEventTime)?
+        .with_timezone(&Utc);
+    if end <= start {
+        return Err(ServiceError::InvalidEventTime);
+    }
+
+    let mut statement = conn.prepare(
+        "SELECT id, calendar_id, title, description, location, url,
+                start_utc, end_utc, start_local, end_local, all_day, timezone, status
+         FROM events
+         WHERE user_id = ?1 AND deleted_at IS NULL
+           AND start_utc < ?3 AND end_utc > ?2
+         ORDER BY start_utc, title",
+    )?;
+    let rows = statement.query_map(
+        params![user_id, format_utc(start), format_utc(end)],
+        row_to_event,
+    )?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(Into::into)
+}
+
+fn get_event(conn: &Connection, id: &str) -> Result<Option<Event>, ServiceError> {
+    let Some(user_id) = local_user_id(conn)? else {
+        return Ok(None);
+    };
+
+    conn.query_row(
+        "SELECT id, calendar_id, title, description, location, url,
+                start_utc, end_utc, start_local, end_local, all_day, timezone, status
+         FROM events WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
+        params![id, user_id],
+        row_to_event,
+    )
+    .optional()
+    .map_err(Into::into)
+}
+
+pub fn create_event(conn: &mut Connection, input: &EventInput) -> Result<Event, ServiceError> {
+    let tx = conn.transaction()?;
+    let user_id = local_user_id(&tx)?.ok_or(ServiceError::NotOnboarded)?;
+    let stored = normalize_event(&tx, &user_id, input)?;
+    let id = Uuid::now_v7().to_string();
+    let timestamp = now();
+
+    tx.execute(
+        "INSERT INTO events
+            (id, user_id, calendar_id, title, description, location, url,
+             start_utc, end_utc, start_local, end_local, timezone, all_day, status,
+             created_at, updated_at, revision, origin)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15, 1, 'local')",
+        params![
+            id,
+            user_id,
+            input.calendar_id,
+            stored.title,
+            stored.description,
+            stored.location,
+            stored.url,
+            stored.start_utc,
+            stored.end_utc,
+            stored.start_local,
+            stored.end_local,
+            stored.timezone,
+            i64::from(stored.all_day),
+            stored.status,
+            timestamp
+        ],
+    )?;
+    tx.commit()?;
+
+    get_event(conn, &id)?.ok_or(ServiceError::EventNotFound)
+}
+
+pub fn update_event(
+    conn: &mut Connection,
+    id: &str,
+    input: &EventInput,
+) -> Result<Event, ServiceError> {
+    let user_id = local_user_id(conn)?.ok_or(ServiceError::NotOnboarded)?;
+    let stored = normalize_event(conn, &user_id, input)?;
+
+    let tx = conn.transaction()?;
+    let updated = tx.execute(
+        "UPDATE events
+         SET calendar_id = ?2, title = ?3, description = ?4, location = ?5, url = ?6,
+             start_utc = ?7, end_utc = ?8, start_local = ?9, end_local = ?10,
+             timezone = ?11, all_day = ?12, status = ?13,
+             revision = revision + 1, updated_at = ?14
+         WHERE id = ?1 AND user_id = ?15 AND deleted_at IS NULL",
+        params![
+            id,
+            input.calendar_id,
+            stored.title,
+            stored.description,
+            stored.location,
+            stored.url,
+            stored.start_utc,
+            stored.end_utc,
+            stored.start_local,
+            stored.end_local,
+            stored.timezone,
+            i64::from(stored.all_day),
+            stored.status,
+            now(),
+            user_id
+        ],
+    )?;
+    if updated == 0 {
+        return Err(ServiceError::EventNotFound);
+    }
+    tx.commit()?;
+
+    get_event(conn, id)?.ok_or(ServiceError::EventNotFound)
+}
+
+pub fn delete_event(conn: &Connection, id: &str) -> Result<(), ServiceError> {
+    let user_id = local_user_id(conn)?.ok_or(ServiceError::NotOnboarded)?;
+    let timestamp = now();
+    let updated = conn.execute(
+        "UPDATE events
+         SET deleted_at = ?2, revision = revision + 1, updated_at = ?2
+         WHERE id = ?1 AND user_id = ?3 AND deleted_at IS NULL",
+        params![id, timestamp, user_id],
+    )?;
+    if updated == 0 {
+        return Err(ServiceError::EventNotFound);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -849,6 +1206,275 @@ mod tests {
             delete_calendar(&mut conn, "no-existe"),
             Err(ServiceError::CalendarNotFound)
         ));
+    }
+
+    fn default_calendar(conn: &Connection) -> Calendar {
+        list_calendars(conn).expect("listar")[0].clone()
+    }
+
+    fn event_input(calendar_id: &str) -> EventInput {
+        EventInput {
+            calendar_id: calendar_id.to_string(),
+            title: "Reunión".into(),
+            description: "Sala 1".into(),
+            location: "Oficina".into(),
+            url: String::new(),
+            start: "2026-12-14T10:00".into(),
+            end: "2026-12-14T11:00".into(),
+            all_day: false,
+            timezone: "America/Mexico_City".into(),
+            status: "confirmed".into(),
+        }
+    }
+
+    fn december_range() -> (&'static str, &'static str) {
+        ("2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z")
+    }
+
+    #[test]
+    fn crear_evento_con_hora_lo_convierte_a_utc_y_lo_lista() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let event = create_event(&mut conn, &event_input(&calendar.id)).expect("crear evento");
+
+        assert_eq!(event.title, "Reunión");
+        assert_eq!(event.start, "2026-12-14T16:00:00Z");
+        assert_eq!(event.end, "2026-12-14T17:00:00Z");
+        assert_eq!(event.start_local, "2026-12-14T10:00:00");
+        assert!(!event.all_day);
+        assert_eq!(event.timezone, "America/Mexico_City");
+
+        let (start, end) = december_range();
+        let events = list_events(&conn, start, end).expect("listar");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].id, event.id);
+    }
+
+    #[test]
+    fn evento_de_todo_el_dia_usa_fechas_exclusivas() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let mut input = event_input(&calendar.id);
+        input.all_day = true;
+        input.start = "2026-12-16".into();
+        input.end = "2026-12-17".into();
+
+        let event = create_event(&mut conn, &input).expect("crear todo el día");
+        assert!(event.all_day);
+        assert_eq!(event.start, "2026-12-16");
+        assert_eq!(event.end, "2026-12-17");
+
+        let (start, end) = december_range();
+        assert_eq!(list_events(&conn, start, end).expect("listar").len(), 1);
+    }
+
+    #[test]
+    fn la_consulta_por_rango_es_semiabierta() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        create_event(&mut conn, &event_input(&calendar.id)).expect("crear");
+
+        // El evento termina exactamente al inicio del rango: no entra.
+        assert!(
+            list_events(&conn, "2026-12-14T17:00:00Z", "2026-12-15T00:00:00Z")
+                .expect("antes")
+                .is_empty()
+        );
+        // El evento empieza exactamente al final del rango: no entra.
+        assert!(
+            list_events(&conn, "2026-12-14T00:00:00Z", "2026-12-14T16:00:00Z")
+                .expect("después")
+                .is_empty()
+        );
+        // Solapamiento parcial sí entra.
+        let overlapping =
+            list_events(&conn, "2026-12-14T16:30:00Z", "2026-12-14T18:00:00Z").expect("solape");
+        assert_eq!(overlapping.len(), 1);
+    }
+
+    #[test]
+    fn valida_los_campos_del_evento() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+
+        let mut input = event_input(&calendar.id);
+        input.title = "   ".into();
+        assert!(matches!(
+            create_event(&mut conn, &input),
+            Err(ServiceError::InvalidEventTitle)
+        ));
+
+        let mut input = event_input(&calendar.id);
+        input.end = "2026-12-14T09:00".into();
+        assert!(matches!(
+            create_event(&mut conn, &input),
+            Err(ServiceError::InvalidEventTime)
+        ));
+
+        let mut input = event_input(&calendar.id);
+        input.timezone = "Marte/Olympus".into();
+        assert!(matches!(
+            create_event(&mut conn, &input),
+            Err(ServiceError::InvalidTimezone(_))
+        ));
+
+        let mut input = event_input(&calendar.id);
+        input.status = "inventado".into();
+        assert!(matches!(
+            create_event(&mut conn, &input),
+            Err(ServiceError::InvalidEventStatus)
+        ));
+
+        let mut input = event_input(&calendar.id);
+        input.url = "javascript:alert(1)".into();
+        assert!(matches!(
+            create_event(&mut conn, &input),
+            Err(ServiceError::InvalidEventUrl)
+        ));
+
+        let mut input = event_input("no-existe");
+        input.timezone = "UTC".into();
+        assert!(matches!(
+            create_event(&mut conn, &input),
+            Err(ServiceError::CalendarNotFound)
+        ));
+    }
+
+    #[test]
+    fn actualizar_y_eliminar_evento() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let event = create_event(&mut conn, &event_input(&calendar.id)).expect("crear");
+
+        let mut input = event_input(&calendar.id);
+        input.title = "Reunión movida".into();
+        input.start = "2026-12-15T09:00".into();
+        input.end = "2026-12-15T09:30".into();
+        let updated = update_event(&mut conn, &event.id, &input).expect("actualizar");
+        assert_eq!(updated.title, "Reunión movida");
+        assert_eq!(updated.start_local, "2026-12-15T09:00:00");
+
+        let revision: i64 = conn
+            .query_row(
+                "SELECT revision FROM events WHERE id = ?1",
+                [&event.id],
+                |row| row.get(0),
+            )
+            .expect("revisión");
+        assert_eq!(revision, 2);
+
+        delete_event(&conn, &event.id).expect("eliminar");
+        let (start, end) = december_range();
+        assert!(list_events(&conn, start, end).expect("listar").is_empty());
+        assert!(matches!(
+            delete_event(&conn, &event.id),
+            Err(ServiceError::EventNotFound)
+        ));
+    }
+
+    #[test]
+    fn no_se_puede_eliminar_un_calendario_con_eventos() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        create_event(&mut conn, &event_input(&calendar.id)).expect("crear");
+        let second = create_calendar(&mut conn, "Trabajo", "#ff8800").expect("crear calendario");
+
+        let error = delete_calendar(&mut conn, &calendar.id).expect_err("protegido");
+        assert!(matches!(error, ServiceError::CalendarHasEvents));
+
+        // El calendario alternativo sí se puede borrar.
+        delete_calendar(&mut conn, &second.id).expect("eliminar sin eventos");
+    }
+
+    #[test]
+    fn los_eventos_estan_acotados_al_usuario_local() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        create_event(&mut conn, &event_input(&calendar.id)).expect("crear");
+
+        conn.execute(
+            "INSERT INTO users (id, display_name, created_at, updated_at)
+             VALUES ('otro', 'Otro', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .expect("usuario ajeno");
+        conn.execute(
+            "INSERT INTO calendars
+                (id, user_id, name, color, visible, is_default, sort_order, created_at, updated_at)
+             VALUES ('cal-ajeno', 'otro', 'Ajeno', '#000000', 1, 1, 0,
+                     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .expect("calendario ajeno");
+        conn.execute(
+            "INSERT INTO events
+                (id, user_id, calendar_id, title, start_utc, end_utc, start_local, end_local,
+                 timezone, all_day, status, created_at, updated_at)
+             VALUES ('ev-ajeno', 'otro', 'cal-ajeno', 'Ajeno',
+                     '2026-12-14T16:00:00Z', '2026-12-14T17:00:00Z',
+                     '2026-12-14T10:00:00', '2026-12-14T11:00:00',
+                     'America/Mexico_City', 0, 'confirmed',
+                     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .expect("evento ajeno");
+
+        let (start, end) = december_range();
+        let events = list_events(&conn, start, end).expect("listar");
+        assert_eq!(events.len(), 1);
+        assert_ne!(events[0].id, "ev-ajeno");
+        assert!(matches!(
+            delete_event(&conn, "ev-ajeno"),
+            Err(ServiceError::EventNotFound)
+        ));
+    }
+
+    #[test]
+    fn consulta_de_rango_con_diez_mil_eventos() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+
+        {
+            let tx = conn.transaction().expect("transacción");
+            for index in 0..10_000 {
+                let day = (index % 365) + 1;
+                let start = format!(
+                    "2026-{:02}-{:02}T{:02}:00:00Z",
+                    (index % 12) + 1,
+                    day % 28 + 1,
+                    index % 24
+                );
+                let end = format!(
+                    "2026-{:02}-{:02}T{:02}:30:00Z",
+                    (index % 12) + 1,
+                    day % 28 + 1,
+                    index % 24
+                );
+                tx.execute(
+                    "INSERT INTO events
+                        (id, user_id, calendar_id, title, start_utc, end_utc, start_local,
+                         end_local, timezone, all_day, status, created_at, updated_at)
+                     VALUES (?1, (SELECT id FROM users LIMIT 1), ?2, ?3, ?4, ?5, ?4, ?5,
+                             'UTC', 0, 'confirmed', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                    params![format!("ev-{index}"), calendar.id, format!("Evento {index}"), start, end],
+                )
+                .expect("insertar evento");
+            }
+            tx.commit().expect("commit");
+        }
+
+        let started = std::time::Instant::now();
+        let events =
+            list_events(&conn, "2026-06-01T00:00:00Z", "2026-07-01T00:00:00Z").expect("consulta");
+        let elapsed = started.elapsed();
+        println!("consulta de rango con 10 000 eventos: {elapsed:?}");
+
+        assert!(!events.is_empty());
+        let threshold = if cfg!(debug_assertions) { 200 } else { 50 };
+        assert!(
+            elapsed.as_millis() < threshold,
+            "la consulta debe tardar menos de {threshold} ms, tardó {elapsed:?}"
+        );
     }
 
     #[test]

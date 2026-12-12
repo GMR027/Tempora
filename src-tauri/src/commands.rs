@@ -6,7 +6,7 @@ use rusqlite::Connection;
 use tauri::State;
 
 use crate::AppState;
-use crate::models::{Bootstrap, Calendar, Settings};
+use crate::models::{Bootstrap, Calendar, Event, EventInput, Settings};
 use crate::service::{self, ServiceError};
 
 /// Información básica del núcleo, usada por la pantalla de diagnóstico.
@@ -43,10 +43,18 @@ impl From<ServiceError> for ApiError {
             | ServiceError::NameTooLong
             | ServiceError::InvalidColor
             | ServiceError::InvalidTimezone(_)
-            | ServiceError::InvalidWeekStart => "invalid_input",
+            | ServiceError::InvalidWeekStart
+            | ServiceError::InvalidEventTitle
+            | ServiceError::EventTitleTooLong
+            | ServiceError::EventTextTooLong(_)
+            | ServiceError::InvalidEventTime
+            | ServiceError::InvalidEventStatus
+            | ServiceError::InvalidEventUrl => "invalid_input",
             ServiceError::NotOnboarded => "not_onboarded",
-            ServiceError::CalendarNotFound => "not_found",
-            ServiceError::LastCalendar | ServiceError::TooManyCalendars => "conflict",
+            ServiceError::CalendarNotFound | ServiceError::EventNotFound => "not_found",
+            ServiceError::LastCalendar
+            | ServiceError::CalendarHasEvents
+            | ServiceError::TooManyCalendars => "conflict",
             ServiceError::Db(_) | ServiceError::Sqlite(_) => "internal",
         };
 
@@ -171,6 +179,36 @@ pub fn update_settings(
     })
 }
 
+#[tauri::command]
+pub fn list_events(
+    state: State<'_, AppState>,
+    range_start: String,
+    range_end: String,
+) -> Result<Vec<Event>, ApiError> {
+    with_db(state, |conn| {
+        service::list_events(conn, &range_start, &range_end)
+    })
+}
+
+#[tauri::command]
+pub fn create_event(state: State<'_, AppState>, input: EventInput) -> Result<Event, ApiError> {
+    with_db(state, |conn| service::create_event(conn, &input))
+}
+
+#[tauri::command]
+pub fn update_event(
+    state: State<'_, AppState>,
+    id: String,
+    input: EventInput,
+) -> Result<Event, ApiError> {
+    with_db(state, |conn| service::update_event(conn, &id, &input))
+}
+
+#[tauri::command]
+pub fn delete_event(state: State<'_, AppState>, id: String) -> Result<(), ApiError> {
+    with_db(state, |conn| service::delete_event(conn, &id))
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
@@ -185,11 +223,18 @@ mod tests {
     use tauri::webview::InvokeRequest;
 
     use super::*;
-    use crate::models::{Bootstrap, Calendar};
+    use crate::models::{Bootstrap, Calendar, Event};
 
     fn test_state() -> AppState {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+
         let path = std::env::temp_dir()
-            .join(format!("tempora-ipc-{}", std::process::id()))
+            .join(format!(
+                "tempora-ipc-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::SeqCst)
+            ))
             .join("tempora.db");
         let dir = path.parent().expect("directorio");
         let _ = std::fs::remove_dir_all(dir);
@@ -214,6 +259,10 @@ mod tests {
                 set_calendar_visible,
                 delete_calendar,
                 update_settings,
+                list_events,
+                create_event,
+                update_event,
+                delete_event,
             ])
             .build(mock_context(noop_assets()))
             .expect("construir app de prueba")
@@ -296,7 +345,78 @@ mod tests {
 
         let info: AppInfo = call(&webview, "app_info", json!({})).expect("app_info");
         assert!(info.db_ready);
-        assert_eq!(info.schema_version, 2);
+        assert_eq!(info.schema_version, 3);
+    }
+
+    #[test]
+    fn comandos_de_eventos_funcionan_por_ipc() {
+        let app = build_app(test_state());
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("crear webview");
+
+        let state: Bootstrap = call(
+            &webview,
+            "complete_onboarding",
+            json!({ "timezone": "America/Mexico_City", "weekStart": 1 }),
+        )
+        .expect("onboarding");
+        let calendar_id = state.calendars[0].id.clone();
+
+        let input = json!({
+            "calendarId": calendar_id,
+            "title": "Reunión",
+            "description": "Sala 1",
+            "location": "Oficina",
+            "url": "",
+            "start": "2026-12-14T10:00",
+            "end": "2026-12-14T11:00",
+            "allDay": false,
+            "timezone": "America/Mexico_City",
+            "status": "confirmed"
+        });
+
+        let event: Event = call(&webview, "create_event", json!({ "input": input.clone() }))
+            .expect("crear evento");
+        assert_eq!(event.title, "Reunión");
+        assert_eq!(event.start, "2026-12-14T16:00:00Z");
+
+        let events: Vec<Event> = call(
+            &webview,
+            "list_events",
+            json!({
+                "rangeStart": "2026-12-01T00:00:00Z",
+                "rangeEnd": "2027-01-01T00:00:00Z"
+            }),
+        )
+        .expect("listar eventos");
+        assert_eq!(events.len(), 1);
+
+        let mut updated_input = input;
+        updated_input["title"] = json!("Reunión movida");
+        updated_input["start"] = json!("2026-12-15T09:00");
+        updated_input["end"] = json!("2026-12-15T09:30");
+        let updated: Event = call(
+            &webview,
+            "update_event",
+            json!({ "id": event.id, "input": updated_input }),
+        )
+        .expect("actualizar evento");
+        assert_eq!(updated.title, "Reunión movida");
+
+        let _: Value =
+            call(&webview, "delete_event", json!({ "id": event.id })).expect("eliminar evento");
+
+        let events: Vec<Event> = call(
+            &webview,
+            "list_events",
+            json!({
+                "rangeStart": "2026-12-01T00:00:00Z",
+                "rangeEnd": "2027-01-01T00:00:00Z"
+            }),
+        )
+        .expect("listar de nuevo");
+        assert!(events.is_empty());
     }
 
     #[test]

@@ -3,7 +3,7 @@
 > Fuente de verdad del avance. Se lee al inicio de cada sesión y se actualiza al cerrar cada fase.
 
 **Última actualización:** 2026-12-11
-**Fase en curso:** ninguna
+**Fase en curso:** F2 · Eventos y vistas (en revisión)
 **Última fase aprobada:** F1 · Calendarios y armazón (2026-12-11)
 **Siguiente fase pendiente:** F2 · Eventos y vistas
 
@@ -13,7 +13,7 @@
 |---|---|---|---|---|---|
 | F0 | Fundaciones | Aprobada | 2026-12-11 | [REPORTE.md](reportes/fase-0/REPORTE.md) | Tag `fase-0-aprobada`; instalación real del APK en F5 |
 | F1 | Calendarios y armazón | Aprobada | 2026-12-11 | [REPORTE.md](reportes/fase-1/REPORTE.md) | Tag `fase-1-aprobada` |
-| F2 | Eventos y vistas | Pendiente | — | — | — |
+| F2 | Eventos y vistas | En curso | 2026-12-11 | — | — |
 | F3 | Recurrencia y zonas horarias | Pendiente | — | — | — |
 | F4 | Tareas y búsqueda | Pendiente | — | — | — |
 | F5 | Portabilidad de datos + checkpoint Android | Pendiente | — | — | — |
@@ -48,3 +48,4 @@
 - **2026-12-11** — F1 iniciada: migración de usuarios/calendarios/ajustes, CRUD de calendarios, armazón de la app y onboarding mínimo.
 - **2026-12-11** — F1 construida y en revisión. Onboarding, CRUD y visibilidad de calendarios, persistencia, IPC probado con runtime mock de Tauri, 33 pruebas Rust y 9 web (cobertura 94,03 % Rust / 90 % web). Revisión independiente resuelta.
 - **2026-12-11** — F1 **aprobada** por el usuario. Rama fusionada en `main`, tag `fase-1-aprobada`. Siguiente fase pendiente: F2 · Eventos y vistas.
+- **2026-12-11** — F2 iniciada: migración de eventos, CRUD, vistas de calendario, editor, consultas por rango y rendimiento.

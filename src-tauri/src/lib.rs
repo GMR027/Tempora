@@ -27,6 +27,10 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::set_calendar_visible,
         commands::delete_calendar,
         commands::update_settings,
+        commands::list_events,
+        commands::create_event,
+        commands::update_event,
+        commands::delete_event,
     ])
 }
 

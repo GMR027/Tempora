@@ -1,6 +1,6 @@
 # Tempora — Especificación
 
-**Versión:** 0.2 (F1)
+**Versión:** 0.3 (F2)
 **Fecha:** 2026-12-11
 **Estado:** en construcción. Este documento se actualiza al cerrar cada fase.
 
@@ -110,6 +110,10 @@ Implementados hasta F1:
 | `set_calendar_visible` | Mostrar u ocultar desde la barra lateral |
 | `delete_calendar` | Borrado lógico, protegiendo el último calendario |
 | `update_settings` | Zona horaria y primer día de la semana |
+| `list_events` | Eventos que solapan un rango UTC |
+| `create_event` | Crear evento con calendario, fechas, zona y estado |
+| `update_event` | Editar evento |
+| `delete_event` | Borrado lógico de evento |
 
 Convenciones:
 
@@ -122,7 +126,7 @@ Convenciones:
 Pantallas de v1:
 
 0. **Onboarding (F1):** zona horaria y primer día de la semana; crea el perfil local y el calendario «Personal».
-1. **Ventana principal:** barra (Hoy, ‹ ›, selector de vista, buscar, nuevo), sidebar con calendarios y mini-mes, lienzo central, inspector.
+1. **Ventana principal (F2):** barra (Hoy, ‹ ›, selector mes/semana/día/agenda, nuevo evento), sidebar con calendarios, lienzo FullCalendar, editor modal de evento.
 2. **Editor de evento:** fechas y zonas, todo el día, recurrencia, recordatorios, calendario y categorías.
 3. **Editor de tarea:** vencimiento, prioridad, estado, notas.
 4. **Búsqueda:** resultados agrupados y filtros.

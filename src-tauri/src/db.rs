@@ -8,11 +8,12 @@ use std::path::Path;
 use rusqlite::Connection;
 
 /// Última versión de esquema que conoce esta build.
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001_init.sql")),
     (2, include_str!("../migrations/0002_calendars.sql")),
+    (3, include_str!("../migrations/0003_events.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -160,7 +161,7 @@ mod tests {
             )
             .expect("leer schema_version");
         assert_eq!(value, SCHEMA_VERSION.to_string());
-        assert_eq!(value, "2");
+        assert_eq!(value, "3");
     }
 
     #[test]
@@ -168,7 +169,7 @@ mod tests {
         let mut conn = memory();
         migrate(&mut conn).expect("migrar");
 
-        for table in ["users", "accounts", "calendars", "settings"] {
+        for table in ["users", "accounts", "calendars", "events", "settings"] {
             let existe: i64 = conn
                 .query_row(
                     "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
@@ -195,7 +196,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("versión v2");
-        assert_eq!(version, 2);
+        assert_eq!(version, 3);
         let calendars: i64 = conn
             .query_row(
                 "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'calendars'",
@@ -272,7 +273,7 @@ mod tests {
             error,
             DbError::DatabaseNewer {
                 found: 99,
-                supported: 2
+                supported: 3
             }
         ));
 
@@ -310,7 +311,7 @@ mod tests {
             error,
             DbError::DatabaseNewer {
                 found: 99,
-                supported: 2
+                supported: 3
             }
         ));
     }
