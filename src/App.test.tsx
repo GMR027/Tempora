@@ -287,6 +287,23 @@ describe("App F1", () => {
     expect(await screen.findByRole("button", { name: "Nuevo evento" })).toBeVisible();
   });
 
+  it("guarda el idioma elegido en el onboarding", async () => {
+    api.bootstrap.mockResolvedValueOnce(onboarding).mockResolvedValue(ready);
+    const user = userEvent.setup();
+
+    renderApp();
+
+    const timezone = await screen.findByLabelText("Zona horaria");
+    await user.clear(timezone);
+    await user.type(timezone, "UTC");
+    await user.selectOptions(screen.getByLabelText("Idioma"), "en");
+    await user.click(screen.getByRole("button", { name: "Empezar" }));
+
+    await waitFor(() => {
+      expect(api.updateSettings).toHaveBeenCalledWith("UTC", 1, "24h", "dark", "en", "c-personal");
+    });
+  });
+
   it("muestra el error del onboarding", async () => {
     api.bootstrap.mockResolvedValue(onboarding);
     api.completeOnboarding.mockRejectedValue({

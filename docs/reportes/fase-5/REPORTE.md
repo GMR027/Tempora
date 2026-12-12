@@ -23,8 +23,8 @@ Los ajustes incorporan formato de hora 12/24 h, tema, idioma es/en, calendario p
 | i18n | Interfaz completa es/en con diccionario propio | Hecho |
 | Archivos | Diálogo del sistema vía `tauri-plugin-dialog` (portal XDG en Flatpak) | Hecho |
 | Android | Layout responsive, vista de agenda en móvil y smoke del núcleo | Hecho |
-| Pruebas | 115 Rust, 67 web y 7 E2E Playwright | Hecho |
-| Builds | RPM, Flatpak y APK verificados | Pendiente |
+| Pruebas | 115 Rust, 68 web y 7 E2E Playwright | Hecho |
+| Builds | RPM, Flatpak y APK verificados | Hecho |
 
 ## 3. Modelo y reglas
 
@@ -53,9 +53,9 @@ Los ajustes incorporan formato de hora 12/24 h, tema, idioma es/en, calendario p
 | Suite | Resultado |
 |---|---|
 | `cargo test` | 115/115 |
-| `vitest run --coverage` | 67/67 |
+| `vitest run --coverage` | 68/68 |
 | Playwright E2E | 7/7 |
-| Cobertura Rust | 94,85 % líneas (ICS 90,28 %) |
+| Cobertura Rust | 94,85 % líneas (ICS 90,35 %) |
 | Cobertura web | 87,04 % líneas, 78,82 % ramas |
 | `tsc`, ESLint, Prettier, Clippy, fmt | Limpios |
 
@@ -104,13 +104,18 @@ Casos cubiertos:
 1. **Campos iCalendar no soportados:** asistentes, categorías, adjuntos, `VALARM` y `VTIMEZONE` personalizados no se importan/exportan; se documentará en F6/F10.
 2. **TZID no IANA:** una zona personalizada inválida se reporta por elemento y no aborta el archivo.
 3. **Sin sincronización de borrados:** un evento eliminado en el `.ics` no borra el registro local; la importación crea/actualiza.
-4. **Excepciones locales no presentes en el ICS:** se conservan; no se borran al reimportar.
+4. **Excepciones locales no presentes en el ICS:** los overrides se conservan; las EXDATE del evento se reemplazan por las del archivo al actualizar.
 5. **Selector ICS en Android:** no probado; el diálogo móvil puede devolver content URIs que Rust no lee.
 6. **Tema claro mínimo:** el sistema visual completo llega en F9.
 7. **Errores del backend:** los mensajes de validación de Rust siguen en español; los códigos permiten traducirlos en una fase posterior.
 8. **DURATION:** se usan `DTEND`/`DUE`; un VEVENT solo con `DURATION` recibe una hora de fin por defecto.
+9. **Importación por elementos:** un error a mitad no revierte los elementos ya importados; el reporte lo indica y reimportar es idempotente por UID.
 
-## 9. Checklist de aceptación
+## 9. Revisión técnica independiente
+
+Pendiente de completar.
+
+## 10. Checklist de aceptación
 
 - [x] Migración UID y esquema 6
 - [x] Import/export `.ics` con dedupe por UID
@@ -123,6 +128,6 @@ Casos cubiertos:
 - [ ] Revisión independiente
 - [ ] Aprobación explícita del usuario
 
-## 10. Propuesta para F6
+## 11. Propuesta para F6
 
 F6 · Recordatorios Linux: editor de recordatorios múltiples, `alarm_jobs`, scheduler Rust, notificaciones de escritorio, snooze, modo oculto, autostart, instancia única y recuperación tras suspensión. Puerta: aviso en ≤30 s en segundo plano, sin duplicados.

@@ -19,6 +19,10 @@ export default function App() {
   const theme = bootstrap.data?.settings.theme ?? "dark";
 
   useEffect(() => {
+    document.documentElement.lang = language;
+  }, [language]);
+
+  useEffect(() => {
     const media =
       typeof window.matchMedia === "function"
         ? window.matchMedia("(prefers-color-scheme: light)")

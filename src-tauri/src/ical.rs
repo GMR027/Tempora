@@ -99,9 +99,11 @@ fn moment_from(value: &DatePerhapsTime, fallback: Tz) -> Result<Moment, ServiceE
         }
         DatePerhapsTime::DateTime(CalendarDateTime::Utc(value)) => Ok(Moment {
             all_day: false,
-            local: value.naive_utc(),
+            // Un DTSTART en UTC no tiene zona propia: se muestra y edita en
+            // la zona de la aplicación, conservando el instante.
+            local: value.with_timezone(&fallback).naive_local(),
             utc: *value,
-            timezone: Tz::UTC,
+            timezone: fallback,
         }),
         DatePerhapsTime::DateTime(CalendarDateTime::WithTimezone { date_time, tzid }) => {
             let timezone: Tz = tzid.parse().map_err(|_| {
@@ -1035,7 +1037,11 @@ mod tests {
             .expect("sin fin");
         assert_eq!(default_end.end_local, "2026-12-17T10:00:00");
         assert!(events.iter().any(|event| event.title == "Evento importado"));
-        assert!(events.iter().any(|event| event.timezone == "UTC"));
+        assert!(
+            events
+                .iter()
+                .any(|event| event.start_local == "2026-12-15T10:00:00")
+        );
 
         let tasks = service::list_tasks(&conn).expect("tareas");
         assert_eq!(tasks.len(), 2);
