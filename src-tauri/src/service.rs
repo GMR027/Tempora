@@ -2363,7 +2363,7 @@ pub fn take_due_alarms(
     let user_id = local_user_id(conn)?.ok_or(ServiceError::NotOnboarded)?;
     let timestamp = format_utc(now);
     let mut statement = conn.prepare(
-        "SELECT a.id, a.event_id, e.title, e.start_local, a.trigger_utc, a.occurrence_local
+        "SELECT a.id, a.event_id, e.title, a.occurrence_local, a.trigger_utc, a.occurrence_local
          FROM alarm_jobs a
          JOIN reminders r ON r.id = a.reminder_id
          JOIN events e ON e.id = a.event_id
@@ -6019,6 +6019,7 @@ mod tests {
         let due = take_due_alarms(&mut conn, due_at).expect("disparar");
         assert_eq!(due.len(), 1);
         assert_eq!(due[0].title, "Cita con alarma");
+        assert!(due[0].start_local.starts_with("2026-12-14T10:00"));
         assert!(
             take_due_alarms(&mut conn, due_at)
                 .expect("sin duplicados")
@@ -6097,6 +6098,14 @@ mod tests {
             .query_row("SELECT count(*) FROM alarm_jobs", [], |row| row.get(0))
             .expect("trabajos");
         assert_eq!(jobs, 3);
+        let one_hour = chrono::Duration::hours(1);
+        let first_due = take_due_alarms(&mut conn, now + one_hour).expect("primera ocurrencia");
+        assert_eq!(first_due.len(), 1);
+        assert!(first_due[0].start_local.starts_with("2026-12-14T10:00"));
+        let second_due = take_due_alarms(&mut conn, now + chrono::Duration::days(1) + one_hour)
+            .expect("segunda ocurrencia");
+        assert_eq!(second_due.len(), 1);
+        assert!(second_due[0].start_local.starts_with("2026-12-15T10:00"));
 
         delete_event(&mut conn, &event.id).expect("borrar");
         let jobs: i64 = conn
