@@ -1,6 +1,10 @@
 import { useState } from "react";
 
-import type { Calendar, Event, EventInput } from "../bindings";
+import type {
+  Calendar,
+  Event_Serialize as Event,
+  EventInput_Deserialize as EventInput,
+} from "../bindings";
 import { errorMessage } from "../lib/app";
 import { addDays, formatDate } from "../lib/dates";
 
@@ -13,8 +17,8 @@ type Props = {
   calendars: Calendar[];
   defaultTimezone: string;
   onClose: () => void;
-  onSave: (input: EventInput) => Promise<unknown>;
-  onDelete?: () => Promise<unknown>;
+  onSave: (input: EventInput, scope: "this" | "all") => Promise<unknown>;
+  onDelete?: (scope: "this" | "all") => Promise<unknown>;
 };
 
 const STATUS_OPTIONS = [
@@ -22,6 +26,36 @@ const STATUS_OPTIONS = [
   { value: "tentative", label: "Tentativo" },
   { value: "cancelled", label: "Cancelado" },
 ] as const;
+
+const RECURRENCE_OPTIONS = [
+  { value: "", label: "No se repite" },
+  { value: "DAILY", label: "Diario" },
+  { value: "WEEKLY", label: "Semanal" },
+  { value: "MONTHLY", label: "Mensual" },
+  { value: "YEARLY", label: "Anual" },
+  { value: "__custom", label: "Personalizada" },
+] as const;
+
+function presetFromRrule(rrule: string | null | undefined): string {
+  if (!rrule) {
+    return "";
+  }
+  const match = /FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)/.exec(rrule.toUpperCase());
+  return match ? match[1] : "__custom";
+}
+
+function rruleForPreset(preset: string, original: string | null | undefined): string | null {
+  if (!preset) {
+    return null;
+  }
+  if (preset === "__custom") {
+    return original ?? null;
+  }
+  if (original && presetFromRrule(original) === preset) {
+    return original;
+  }
+  return `FREQ=${preset}`;
+}
 
 export default function EventEditor({
   mode,
@@ -57,6 +91,8 @@ export default function EventEditor({
   });
   const [timezone, setTimezone] = useState(event?.timezone ?? defaultTimezone);
   const [status, setStatus] = useState(event?.status ?? "confirmed");
+  const [recurrence, setRecurrence] = useState(() => presetFromRrule(event?.rrule));
+  const [scope, setScope] = useState<"this" | "all">("all");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -79,18 +115,22 @@ export default function EventEditor({
     setError(null);
     setBusy(true);
     try {
-      await onSave({
-        calendarId,
-        title,
-        description,
-        location,
-        url,
-        start,
-        end,
-        allDay,
-        timezone,
-        status,
-      });
+      await onSave(
+        {
+          calendarId,
+          title,
+          description,
+          location,
+          url,
+          start,
+          end,
+          allDay,
+          timezone,
+          status,
+          rrule: rruleForPreset(recurrence, event?.rrule),
+        },
+        scope,
+      );
       setBusy(false);
       onClose();
     } catch (cause) {
@@ -106,7 +146,7 @@ export default function EventEditor({
     setError(null);
     setBusy(true);
     try {
-      await onDelete();
+      await onDelete(scope);
       setBusy(false);
       onClose();
     } catch (cause) {
@@ -191,6 +231,47 @@ export default function EventEditor({
               ))}
             </select>
           </label>
+
+          <label className="block text-sm">
+            <span className="mb-1 block text-neutral-300">Recurrencia</span>
+            <select
+              aria-label="Recurrencia"
+              className="w-full rounded border border-neutral-600 bg-neutral-950 px-3 py-2 disabled:opacity-60"
+              disabled={event?.recurring && mode === "edit" && scope === "this"}
+              onChange={(event_) => setRecurrence(event_.target.value)}
+              value={recurrence}
+            >
+              {RECURRENCE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {event?.recurring && mode === "edit" ? (
+            <fieldset className="text-sm">
+              <legend className="mb-1 text-neutral-300">Aplicar cambios a</legend>
+              <label className="mr-4 inline-flex items-center gap-2">
+                <input
+                  checked={scope === "this"}
+                  name="scope"
+                  onChange={() => setScope("this")}
+                  type="radio"
+                />
+                Solo esta vez
+              </label>
+              <label className="inline-flex items-center gap-2">
+                <input
+                  checked={scope === "all"}
+                  name="scope"
+                  onChange={() => setScope("all")}
+                  type="radio"
+                />
+                Todas las ocurrencias
+              </label>
+            </fieldset>
+          ) : null}
 
           <label className="flex items-center gap-2 text-sm sm:col-span-2">
             <input

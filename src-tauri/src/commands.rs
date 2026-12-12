@@ -50,12 +50,15 @@ impl From<ServiceError> for ApiError {
             | ServiceError::InvalidEventText(_)
             | ServiceError::InvalidEventTime
             | ServiceError::InvalidEventStatus
-            | ServiceError::InvalidEventUrl => "invalid_input",
+            | ServiceError::InvalidEventUrl
+            | ServiceError::InvalidRecurrence(_)
+            | ServiceError::InvalidOccurrence => "invalid_input",
             ServiceError::NotOnboarded => "not_onboarded",
             ServiceError::CalendarNotFound | ServiceError::EventNotFound => "not_found",
             ServiceError::LastCalendar
             | ServiceError::CalendarHasEvents
-            | ServiceError::TooManyCalendars => "conflict",
+            | ServiceError::TooManyCalendars
+            | ServiceError::RecurrenceTooLarge => "conflict",
             ServiceError::Db(_) | ServiceError::Sqlite(_) => "internal",
         };
 
@@ -207,6 +210,29 @@ pub fn update_event(
 }
 
 #[tauri::command]
+pub fn update_event_occurrence(
+    state: State<'_, AppState>,
+    id: String,
+    occurrence_id: String,
+    input: EventInput,
+) -> Result<Event, ApiError> {
+    with_db(state, |conn| {
+        service::update_event_occurrence(conn, &id, &occurrence_id, &input)
+    })
+}
+
+#[tauri::command]
+pub fn delete_event_occurrence(
+    state: State<'_, AppState>,
+    id: String,
+    occurrence_id: String,
+) -> Result<(), ApiError> {
+    with_db(state, |conn| {
+        service::delete_event_occurrence(conn, &id, &occurrence_id)
+    })
+}
+
+#[tauri::command]
 pub fn delete_event(state: State<'_, AppState>, id: String) -> Result<(), ApiError> {
     with_db(state, |conn| service::delete_event(conn, &id))
 }
@@ -264,6 +290,8 @@ mod tests {
                 list_events,
                 create_event,
                 update_event,
+                update_event_occurrence,
+                delete_event_occurrence,
                 delete_event,
             ])
             .build(mock_context(noop_assets()))
@@ -347,7 +375,7 @@ mod tests {
 
         let info: AppInfo = call(&webview, "app_info", json!({})).expect("app_info");
         assert!(info.db_ready);
-        assert_eq!(info.schema_version, 3);
+        assert_eq!(info.schema_version, 4);
     }
 
     #[test]
@@ -421,6 +449,90 @@ mod tests {
         )
         .expect("listar de nuevo");
         assert!(events.is_empty());
+    }
+
+    #[test]
+    fn comandos_de_recurrencia_funcionan_por_ipc() {
+        let app = build_app(test_state());
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("crear webview");
+
+        let state: Bootstrap = call(
+            &webview,
+            "complete_onboarding",
+            json!({ "timezone": "America/Mexico_City", "weekStart": 1 }),
+        )
+        .expect("onboarding");
+        let calendar_id = state.calendars[0].id.clone();
+
+        let input = json!({
+            "calendarId": calendar_id,
+            "title": "Serie",
+            "description": "",
+            "location": "",
+            "url": "",
+            "start": "2026-12-14T09:00",
+            "end": "2026-12-14T10:00",
+            "allDay": false,
+            "timezone": "America/Mexico_City",
+            "status": "confirmed",
+            "rrule": "FREQ=DAILY;COUNT=3"
+        });
+
+        let _: Event =
+            call(&webview, "create_event", json!({ "input": input })).expect("crear serie");
+
+        let events: Vec<Event> = call(
+            &webview,
+            "list_events",
+            json!({
+                "rangeStart": "2026-12-01T00:00:00Z",
+                "rangeEnd": "2027-01-01T00:00:00Z",
+                "timezone": "America/Mexico_City"
+            }),
+        )
+        .expect("listar serie");
+        assert_eq!(events.len(), 3);
+        let occurrence_id = events[1].occurrence_id.clone();
+
+        let mut override_input = input.clone();
+        override_input["title"] = json!("Instancia editada");
+        let updated: Event = call(
+            &webview,
+            "update_event_occurrence",
+            json!({
+                "id": events[0].id,
+                "occurrenceId": occurrence_id,
+                "input": override_input
+            }),
+        )
+        .expect("editar instancia");
+        assert_eq!(updated.title, "Instancia editada");
+
+        let _: Value = call(
+            &webview,
+            "delete_event_occurrence",
+            json!({ "id": events[0].id, "occurrenceId": events[2].occurrence_id }),
+        )
+        .expect("excluir instancia");
+
+        let events: Vec<Event> = call(
+            &webview,
+            "list_events",
+            json!({
+                "rangeStart": "2026-12-01T00:00:00Z",
+                "rangeEnd": "2027-01-01T00:00:00Z",
+                "timezone": "America/Mexico_City"
+            }),
+        )
+        .expect("listar tras excepción");
+        assert_eq!(events.len(), 2);
+        assert!(
+            events
+                .iter()
+                .any(|event| event.title == "Instancia editada")
+        );
     }
 
     #[test]

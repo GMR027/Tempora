@@ -45,12 +45,19 @@ pub struct EventInput {
     pub all_day: bool,
     pub timezone: String,
     pub status: String,
+    #[serde(default)]
+    pub rrule: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Event {
+    /// Identificador del evento maestro.
     pub id: String,
+    /// Clave local de la ocurrencia; vacía si el evento no se repite.
+    pub occurrence_id: String,
+    pub recurring: bool,
+    pub rrule: Option<String>,
     pub calendar_id: String,
     pub title: String,
     pub description: String,

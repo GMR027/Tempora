@@ -2,7 +2,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CalendarRef as FullCalendarRef } from "@fullcalendar/react";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 
-import { commands, type Bootstrap, type Calendar, type Event, type EventInput } from "../bindings";
+import {
+  commands,
+  type Bootstrap,
+  type Calendar,
+  type EventInput_Deserialize as EventInput,
+  type Event_Serialize as Event,
+} from "../bindings";
 import { bootstrapQueryKey, errorMessage, WEEK_START_OPTIONS } from "../lib/app";
 import { defaultEventTimes } from "../lib/dates";
 import CalendarForm from "./CalendarForm";
@@ -33,7 +39,12 @@ function eventToInput(
     allDay: overrides.allDay ?? event.allDay,
     timezone: event.timezone,
     status: event.status,
+    rrule: event.rrule,
   };
+}
+
+function viewEventId(event: Event): string {
+  return event.recurring ? `${event.id}::${event.occurrenceId}` : event.id;
 }
 
 export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
@@ -104,14 +115,43 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
     onSuccess: invalidateEvents,
   });
 
+  const updateOccurrence = useMutation({
+    mutationFn: ({
+      id,
+      occurrenceId,
+      input,
+    }: {
+      id: string;
+      occurrenceId: string;
+      input: EventInput;
+    }) => commands.updateEventOccurrence(id, occurrenceId, input),
+    onSuccess: invalidateEvents,
+  });
+
   const moveEvent = useMutation({
-    mutationFn: ({ id, input }: { id: string; input: EventInput }) =>
-      commands.updateEvent(id, input),
+    mutationFn: ({
+      id,
+      occurrenceId,
+      input,
+    }: {
+      id: string;
+      occurrenceId: string;
+      input: EventInput;
+    }) =>
+      occurrenceId
+        ? commands.updateEventOccurrence(id, occurrenceId, input)
+        : commands.updateEvent(id, input),
     onSuccess: invalidateEvents,
   });
 
   const removeEvent = useMutation({
     mutationFn: (id: string) => commands.deleteEvent(id),
+    onSuccess: invalidateEvents,
+  });
+
+  const removeOccurrence = useMutation({
+    mutationFn: ({ id, occurrenceId }: { id: string; occurrenceId: string }) =>
+      commands.deleteEventOccurrence(id, occurrenceId),
     onSuccess: invalidateEvents,
   });
 
@@ -151,19 +191,20 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
   }
 
   function openEditorForEvent(id: string) {
-    const event = (eventsQuery.data ?? []).find((candidate) => candidate.id === id);
+    const event = (eventsQuery.data ?? []).find((candidate) => viewEventId(candidate) === id);
     if (event) {
       setEditor({ mode: "edit", event });
     }
   }
 
   function handleEventChange(id: string, start: string, end: string, allDay: boolean) {
-    const event = (eventsQuery.data ?? []).find((candidate) => candidate.id === id);
+    const event = (eventsQuery.data ?? []).find((candidate) => viewEventId(candidate) === id);
     if (!event) {
       return;
     }
     moveEvent.mutate({
-      id,
+      id: event.id,
+      occurrenceId: event.recurring ? event.occurrenceId : "",
       input: eventToInput(event, { start, end, allDay }),
     });
   }
@@ -176,17 +217,32 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
     );
   }, []);
 
-  async function saveEvent(input: EventInput) {
+  async function saveEvent(input: EventInput, scope: "this" | "all") {
     if (editor?.mode === "edit") {
-      await updateEvent.mutateAsync({ id: editor.event.id, input });
+      if (editor.event.recurring && scope === "this") {
+        await updateOccurrence.mutateAsync({
+          id: editor.event.id,
+          occurrenceId: editor.event.occurrenceId,
+          input,
+        });
+      } else {
+        await updateEvent.mutateAsync({ id: editor.event.id, input });
+      }
     } else {
       await createEvent.mutateAsync(input);
     }
   }
 
-  async function deleteCurrentEvent() {
+  async function deleteCurrentEvent(scope: "this" | "all") {
     if (editor?.mode === "edit") {
-      await removeEvent.mutateAsync(editor.event.id);
+      if (editor.event.recurring && scope === "this") {
+        await removeOccurrence.mutateAsync({
+          id: editor.event.id,
+          occurrenceId: editor.event.occurrenceId,
+        });
+      } else {
+        await removeEvent.mutateAsync(editor.event.id);
+      }
     }
   }
 
@@ -222,7 +278,7 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
     .map((event) => {
       const color = calendarsById.get(event.calendarId)?.color ?? "#4f46e5";
       return {
-        id: event.id,
+        id: viewEventId(event),
         title: event.title,
         start: event.start,
         end: event.end,
@@ -245,7 +301,7 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
         <div>
           <h1 className="text-xl font-semibold">Tempora</h1>
           <p className="text-xs tracking-widest text-neutral-500 uppercase">
-            F2 · Eventos y vistas
+            F3 · Recurrencia
           </p>
         </div>
         <div className="flex items-center gap-3">

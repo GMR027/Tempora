@@ -3,7 +3,7 @@
 > Fuente de verdad del avance. Se lee al inicio de cada sesión y se actualiza al cerrar cada fase.
 
 **Última actualización:** 2026-12-11
-**Fase en curso:** ninguna
+**Fase en curso:** F3 · Recurrencia y zonas horarias (en revisión)
 **Última fase aprobada:** F2 · Eventos y vistas (2026-12-11)
 **Siguiente fase pendiente:** F3 · Recurrencia y zonas horarias
 
@@ -14,7 +14,7 @@
 | F0 | Fundaciones | Aprobada | 2026-12-11 | [REPORTE.md](reportes/fase-0/REPORTE.md) | Tag `fase-0-aprobada`; instalación real del APK en F5 |
 | F1 | Calendarios y armazón | Aprobada | 2026-12-11 | [REPORTE.md](reportes/fase-1/REPORTE.md) | Tag `fase-1-aprobada` |
 | F2 | Eventos y vistas | Aprobada | 2026-12-11 | [REPORTE.md](reportes/fase-2/REPORTE.md) | Tag `fase-2-aprobada`; 49 Rust, 28 web, 1 E2E |
-| F3 | Recurrencia y zonas horarias | Pendiente | — | — | — |
+| F3 | Recurrencia y zonas horarias | En revisión | 2026-12-11 | [REPORTE.md](reportes/fase-3/REPORTE.md) | 64 Rust, 31 web, 2 E2E; 5 años en 7,7 ms |
 | F4 | Tareas y búsqueda | Pendiente | — | — | — |
 | F5 | Portabilidad de datos + checkpoint Android | Pendiente | — | — | — |
 | F6 | Recordatorios Linux | Pendiente | — | — | — |
@@ -52,3 +52,4 @@
 - **2026-12-11** — F2 construida y en revisión. Eventos con hora y todo el día, FullCalendar mes/semana/día/agenda, editor, arrastre, atajos, 42 pruebas Rust y 26 web; consulta de 10 000 eventos en 1,19 ms.
 - **2026-12-11** — F2 corregida tras revisión: zona horaria de escritura con `Temporal`/FullCalendar, descripciones multilínea, contrato local de todo el día, pruebas DST, Playwright con FullCalendar real y carga diferida. 49 pruebas Rust, 28 web y 1 E2E; 3,10 ms con 10k.
 - **2026-12-11** — F2 **aprobada** por el usuario. Rama fusionada en `main`, tag `fase-2-aprobada`. Siguiente fase pendiente: F3 · Recurrencia y zonas horarias.
+- **2026-12-11** — F3 iniciada: RRULE, EXDATE, excepciones por instancia, editor de recurrencia, DST y suite de oro.

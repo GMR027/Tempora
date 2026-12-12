@@ -2,7 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import type { Calendar, Event } from "../bindings";
+import type { Calendar, Event_Serialize as Event } from "../bindings";
 import EventEditor from "./EventEditor";
 
 const personal: Calendar = {
@@ -16,6 +16,9 @@ const personal: Calendar = {
 
 const event: Event = {
   id: "e-1",
+  occurrenceId: "",
+  recurring: false,
+  rrule: null,
   calendarId: "c-personal",
   title: "Reunión",
   description: "",
@@ -57,18 +60,22 @@ describe("EventEditor", () => {
     await user.click(screen.getByRole("button", { name: "Guardar evento" }));
 
     await waitFor(() => {
-      expect(onSave).toHaveBeenCalledWith({
-        calendarId: "c-personal",
-        title: "Cita médica",
-        description: "",
-        location: "Clínica",
-        url: "",
-        start: "2026-12-14T10:00",
-        end: "2026-12-14T11:00",
-        allDay: false,
-        timezone: "UTC",
-        status: "confirmed",
-      });
+      expect(onSave).toHaveBeenCalledWith(
+        {
+          calendarId: "c-personal",
+          title: "Cita médica",
+          description: "",
+          location: "Clínica",
+          url: "",
+          start: "2026-12-14T10:00",
+          end: "2026-12-14T11:00",
+          allDay: false,
+          timezone: "UTC",
+          status: "confirmed",
+          rrule: null,
+        },
+        "all",
+      );
     });
     expect(onClose).toHaveBeenCalled();
   });
@@ -87,7 +94,21 @@ describe("EventEditor", () => {
     await waitFor(() => {
       expect(onSave).toHaveBeenCalledWith(
         expect.objectContaining({ allDay: true, start: "2026-12-14", end: "2026-12-15" }),
+        "all",
       );
+    });
+  });
+
+  it("convierte un preset de recurrencia en RRULE", async () => {
+    const { onSave } = renderCreate();
+    const user = userEvent.setup();
+
+    await user.type(screen.getByLabelText("Título"), "Semanal");
+    await user.selectOptions(screen.getByLabelText("Recurrencia"), "WEEKLY");
+    await user.click(screen.getByRole("button", { name: "Guardar evento" }));
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ rrule: "FREQ=WEEKLY" }), "all");
     });
   });
 
@@ -102,6 +123,7 @@ describe("EventEditor", () => {
     await waitFor(() => {
       expect(onSave).toHaveBeenCalledWith(
         expect.objectContaining({ description: "Línea 1\nLínea 2" }),
+        "all",
       );
     });
   });
@@ -126,6 +148,7 @@ describe("EventEditor", () => {
           start: "2026-12-14T09:00",
           end: "2026-12-14T10:00",
         }),
+        "all",
       );
     });
   });

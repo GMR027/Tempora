@@ -11,6 +11,9 @@ type Calendar = {
 
 type EventRow = {
   id: string;
+  occurrenceId: string;
+  recurring: boolean;
+  rrule: string | null;
   calendarId: string;
   title: string;
   description: string;
@@ -47,124 +50,141 @@ function installTauriMock() {
 
   const nextId = (prefix: string) => `${prefix}-${state.sequence++}`;
 
-  (window as unknown as { __TAURI_INTERNALS__: { invoke: unknown } }).__TAURI_INTERNALS__ =
-    {
-      invoke: async (command: string, args: Record<string, unknown> = {}) => {
-        switch (command) {
-          case "bootstrap":
-            return bootstrap();
-          case "app_info":
-            return {
-              name: "Tempora",
-              version: "0.1.0",
-              dbReady: true,
-              schemaVersion: 3,
-            };
-          case "complete_onboarding":
-            state.onboarded = true;
-            state.timezone = String(args.timezone ?? state.timezone);
-            state.weekStart = Number(args.weekStart ?? state.weekStart);
-            if (state.calendars.length === 0) {
-              state.calendars.push({
-                id: nextId("cal"),
-                name: "Personal",
-                color: "#4f46e5",
-                visible: true,
-                isDefault: true,
-                sortOrder: 0,
-              });
-            }
-            return bootstrap();
-          case "create_calendar": {
-            const calendar: Calendar = {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const localDateTime = (date: Date) =>
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+
+  (window as unknown as { __TAURI_INTERNALS__: { invoke: unknown } }).__TAURI_INTERNALS__ = {
+    invoke: async (command: string, args: Record<string, unknown> = {}) => {
+      switch (command) {
+        case "bootstrap":
+          return bootstrap();
+        case "app_info":
+          return {
+            name: "Tempora",
+            version: "0.1.0",
+            dbReady: true,
+            schemaVersion: 3,
+          };
+        case "complete_onboarding":
+          state.onboarded = true;
+          state.timezone = String(args.timezone ?? state.timezone);
+          state.weekStart = Number(args.weekStart ?? state.weekStart);
+          if (state.calendars.length === 0) {
+            state.calendars.push({
               id: nextId("cal"),
-              name: String(args.name),
-              color: String(args.color),
+              name: "Personal",
+              color: "#4f46e5",
               visible: true,
-              isDefault: state.calendars.length === 0,
-              sortOrder: state.calendars.length,
-            };
-            state.calendars.push(calendar);
-            return calendar;
-          }
-          case "update_calendar": {
-            const calendar = state.calendars.find((item) => item.id === args.id);
-            if (!calendar) throw { code: "not_found", message: "calendario no existe" };
-            calendar.name = String(args.name);
-            calendar.color = String(args.color);
-            return calendar;
-          }
-          case "set_calendar_visible": {
-            const calendar = state.calendars.find((item) => item.id === args.id);
-            if (!calendar) throw { code: "not_found", message: "calendario no existe" };
-            calendar.visible = Boolean(args.visible);
-            return calendar;
-          }
-          case "delete_calendar":
-            state.calendars = state.calendars.filter((item) => item.id !== args.id);
-            return null;
-          case "update_settings":
-            state.timezone = String(args.timezone ?? state.timezone);
-            state.weekStart = Number(args.weekStart ?? state.weekStart);
-            return { timezone: state.timezone, weekStart: state.weekStart };
-          case "list_events":
-            return state.events.filter((event) => {
-              if (event.allDay) {
-                return true;
-              }
-              return (
-                event.start < String(args.rangeEnd) && event.end > String(args.rangeStart)
-              );
+              isDefault: true,
+              sortOrder: 0,
             });
-          case "create_event": {
-            const input = args.input as {
-              calendarId: string;
-              title: string;
-              description: string;
-              location: string;
-              url: string;
-              start: string;
-              end: string;
-              allDay: boolean;
-              timezone: string;
-              status: string;
-            };
+          }
+          return bootstrap();
+        case "create_calendar": {
+          const calendar: Calendar = {
+            id: nextId("cal"),
+            name: String(args.name),
+            color: String(args.color),
+            visible: true,
+            isDefault: state.calendars.length === 0,
+            sortOrder: state.calendars.length,
+          };
+          state.calendars.push(calendar);
+          return calendar;
+        }
+        case "update_calendar": {
+          const calendar = state.calendars.find((item) => item.id === args.id);
+          if (!calendar) throw { code: "not_found", message: "calendario no existe" };
+          calendar.name = String(args.name);
+          calendar.color = String(args.color);
+          return calendar;
+        }
+        case "set_calendar_visible": {
+          const calendar = state.calendars.find((item) => item.id === args.id);
+          if (!calendar) throw { code: "not_found", message: "calendario no existe" };
+          calendar.visible = Boolean(args.visible);
+          return calendar;
+        }
+        case "delete_calendar":
+          state.calendars = state.calendars.filter((item) => item.id !== args.id);
+          return null;
+        case "update_settings":
+          state.timezone = String(args.timezone ?? state.timezone);
+          state.weekStart = Number(args.weekStart ?? state.weekStart);
+          return { timezone: state.timezone, weekStart: state.weekStart };
+        case "list_events":
+          return state.events.filter((event) => {
+            if (event.allDay) {
+              return true;
+            }
+            return event.start < String(args.rangeEnd) && event.end > String(args.rangeStart);
+          });
+        case "create_event": {
+          const input = args.input as {
+            calendarId: string;
+            title: string;
+            description: string;
+            location: string;
+            url: string;
+            start: string;
+            end: string;
+            allDay: boolean;
+            timezone: string;
+            status: string;
+            rrule?: string | null;
+          };
+          const daily = input.rrule?.includes("FREQ=DAILY") ?? false;
+          const weekly = input.rrule?.includes("FREQ=WEEKLY") ?? false;
+          const count = daily ? 5 : weekly ? 4 : 1;
+          const stepDays = weekly ? 7 : 1;
+          const base = new Date(input.start);
+          let first: EventRow | null = null;
+
+          for (let index = 0; index < count; index += 1) {
+            const startDate = new Date(base.getTime() + index * stepDays * 86400000);
+            const endDate = new Date(startDate.getTime() + 60 * 60 * 1000);
             const event: EventRow = {
               id: nextId("ev"),
+              occurrenceId: localDateTime(startDate),
+              recurring: Boolean(input.rrule),
+              rrule: input.rrule ?? null,
               calendarId: input.calendarId,
               title: input.title,
               description: input.description,
               location: input.location,
               url: input.url,
-              start: input.start,
-              end: input.end,
-              startLocal: input.start,
-              endLocal: input.end,
+              start: localDateTime(startDate),
+              end: localDateTime(endDate),
+              startLocal: localDateTime(startDate),
+              endLocal: localDateTime(endDate),
               allDay: input.allDay,
               timezone: input.timezone,
               status: input.status,
             };
             state.events.push(event);
-            return event;
+            first ??= event;
           }
-          case "update_event": {
-            const input = args.input as Partial<EventRow>;
-            const event = state.events.find((item) => item.id === args.id);
-            if (!event) throw { code: "not_found", message: "evento no existe" };
-            Object.assign(event, input, {
-              startLocal: input.start ?? event.startLocal,
-              endLocal: input.end ?? event.endLocal,
-            });
-            return event;
-          }
-          case "delete_event":
-            state.events = state.events.filter((item) => item.id !== args.id);
-            return null;
-          default:
-            throw { code: "internal", message: `comando no simulado: ${command}` };
+          return first as EventRow;
         }
-      },
-    };
+        case "update_event": {
+          const input = args.input as Partial<EventRow>;
+          const event = state.events.find((item) => item.id === args.id);
+          if (!event) throw { code: "not_found", message: "evento no existe" };
+          Object.assign(event, input, {
+            startLocal: input.start ?? event.startLocal,
+            endLocal: input.end ?? event.endLocal,
+          });
+          return event;
+        }
+        case "delete_event":
+          state.events = state.events.filter((item) => item.id !== args.id);
+          return null;
+        default:
+          throw { code: "internal", message: `comando no simulado: ${command}` };
+      }
+    },
+  };
 }
 
 test("onboarding, evento y visibilidad con FullCalendar real", async ({ page }) => {
@@ -175,9 +195,7 @@ test("onboarding, evento y visibilidad con FullCalendar real", async ({ page }) 
   await page.getByRole("button", { name: "Empezar" }).click();
 
   await expect(page.getByRole("button", { name: "Nuevo evento" })).toBeVisible();
-  await expect(
-    page.getByRole("heading", { name: "diciembre de 2026" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "diciembre de 2026" })).toBeVisible();
 
   await page.getByRole("button", { name: "Nuevo evento" }).click();
   await page.getByLabel("Título").fill("Cita E2E");
@@ -191,4 +209,22 @@ test("onboarding, evento y visibilidad con FullCalendar real", async ({ page }) 
   await page.getByRole("tab", { name: /mes/i }).click();
   await page.getByRole("checkbox", { name: "Mostrar Personal" }).click();
   await expect(page.getByText("Cita E2E")).toHaveCount(0);
+});
+
+test("crea una serie diaria y la muestra en el calendario", async ({ page }) => {
+  await page.addInitScript(installTauriMock);
+  await page.goto("/");
+
+  await page.getByRole("button", { name: "Empezar" }).click();
+  await page.getByRole("button", { name: "Nuevo evento" }).click();
+  await page.getByLabel("Título").fill("Serie E2E");
+  await page.getByLabel("Recurrencia").selectOption("DAILY");
+  await page.getByRole("button", { name: "Guardar evento" }).click();
+
+  await expect(page.getByText("Serie E2E").first()).toBeVisible();
+  expect(await page.getByText("Serie E2E").count()).toBeGreaterThan(1);
+
+  await page.screenshot({
+    path: "docs/reportes/fase-3/evidencia/recurrencia-e2e.png",
+  });
 });

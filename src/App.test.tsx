@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import App from "./App";
-import type { Bootstrap, Calendar, Event as CalendarEvent } from "./bindings";
+import type { Bootstrap, Calendar, Event_Serialize as CalendarEvent } from "./bindings";
 
 const api = vi.hoisted(() => ({
   bootstrap: vi.fn(),
@@ -17,6 +17,8 @@ const api = vi.hoisted(() => ({
   listEvents: vi.fn(),
   createEvent: vi.fn(),
   updateEvent: vi.fn(),
+  updateEventOccurrence: vi.fn(),
+  deleteEventOccurrence: vi.fn(),
   deleteEvent: vi.fn(),
 }));
 
@@ -88,8 +90,30 @@ const onboarding: Bootstrap = {
   settings: { timezone: "UTC", weekStart: 1 },
 };
 
+const series: CalendarEvent = {
+  id: "e-series",
+  occurrenceId: "2026-12-14T09:00:00",
+  recurring: true,
+  rrule: "FREQ=DAILY;COUNT=3",
+  calendarId: "c-personal",
+  title: "Serie",
+  description: "",
+  location: "",
+  url: "",
+  start: "2026-12-14T15:00:00Z",
+  end: "2026-12-14T16:00:00Z",
+  startLocal: "2026-12-14T09:00:00",
+  endLocal: "2026-12-14T10:00:00",
+  allDay: false,
+  timezone: "America/Mexico_City",
+  status: "confirmed",
+};
+
 const meeting: CalendarEvent = {
   id: "e-meeting",
+  occurrenceId: "",
+  recurring: false,
+  rrule: null,
   calendarId: "c-personal",
   title: "Reunión",
   description: "Sala 1",
@@ -138,6 +162,8 @@ describe("App F1", () => {
       Promise.resolve({ ...meeting, id, title: input.title }),
     );
     api.deleteEvent.mockResolvedValue(null);
+    api.updateEventOccurrence.mockResolvedValue(series);
+    api.deleteEventOccurrence.mockResolvedValue(null);
   });
 
   it("muestra el estado de carga", () => {
@@ -344,6 +370,50 @@ describe("App F1", () => {
 
     await waitFor(() => {
       expect(api.deleteEvent).toHaveBeenCalledWith("e-meeting");
+    });
+  });
+
+  it("edita solo una instancia de una serie", async () => {
+    api.listEvents.mockResolvedValue([series]);
+    const user = userEvent.setup();
+
+    renderApp();
+
+    await user.click(await screen.findByRole("button", { name: "Cargar rango" }));
+    await user.click(await screen.findByRole("button", { name: "Serie" }));
+
+    const title = screen.getByLabelText("Título");
+    await user.clear(title);
+    await user.type(title, "Serie editada");
+    await user.click(screen.getByRole("radio", { name: "Solo esta vez" }));
+    await user.click(screen.getByRole("button", { name: "Guardar evento" }));
+
+    await waitFor(() => {
+      expect(api.updateEventOccurrence).toHaveBeenCalledWith(
+        "e-series",
+        "2026-12-14T09:00:00",
+        expect.objectContaining({
+          title: "Serie editada",
+          rrule: "FREQ=DAILY;COUNT=3",
+        }),
+      );
+    });
+  });
+
+  it("elimina solo una instancia de una serie", async () => {
+    api.listEvents.mockResolvedValue([series]);
+    const user = userEvent.setup();
+
+    renderApp();
+
+    await user.click(await screen.findByRole("button", { name: "Cargar rango" }));
+    await user.click(await screen.findByRole("button", { name: "Serie" }));
+    await user.click(screen.getByRole("radio", { name: "Solo esta vez" }));
+    await user.click(screen.getByRole("button", { name: "Eliminar" }));
+    await user.click(screen.getByRole("button", { name: "Sí" }));
+
+    await waitFor(() => {
+      expect(api.deleteEventOccurrence).toHaveBeenCalledWith("e-series", "2026-12-14T09:00:00");
     });
   });
 

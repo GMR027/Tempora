@@ -8,12 +8,13 @@ use std::path::Path;
 use rusqlite::Connection;
 
 /// Última versión de esquema que conoce esta build.
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001_init.sql")),
     (2, include_str!("../migrations/0002_calendars.sql")),
     (3, include_str!("../migrations/0003_events.sql")),
+    (4, include_str!("../migrations/0004_recurrence.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -161,7 +162,7 @@ mod tests {
             )
             .expect("leer schema_version");
         assert_eq!(value, SCHEMA_VERSION.to_string());
-        assert_eq!(value, "3");
+        assert_eq!(value, "4");
     }
 
     #[test]
@@ -169,7 +170,15 @@ mod tests {
         let mut conn = memory();
         migrate(&mut conn).expect("migrar");
 
-        for table in ["users", "accounts", "calendars", "events", "settings"] {
+        for table in [
+            "users",
+            "accounts",
+            "calendars",
+            "events",
+            "event_exdates",
+            "event_overrides",
+            "settings",
+        ] {
             let existe: i64 = conn
                 .query_row(
                     "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
@@ -182,7 +191,7 @@ mod tests {
     }
 
     #[test]
-    fn migracion_v1_a_v3_conserva_la_base() {
+    fn migracion_v1_a_v4_conserva_la_base() {
         let mut conn = memory();
         apply_migrations(&mut conn, &MIGRATIONS[..1]).expect("migrar a v1");
 
@@ -196,7 +205,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("versión v2");
-        assert_eq!(version, 3);
+        assert_eq!(version, 4);
         for table in ["calendars", "events"] {
             let exists: i64 = conn
                 .query_row(
@@ -220,7 +229,7 @@ mod tests {
     }
 
     #[test]
-    fn migracion_v2_a_v3_conserva_calendarios() {
+    fn migracion_v2_a_v4_conserva_calendarios() {
         let mut conn = memory();
         apply_migrations(&mut conn, &MIGRATIONS[..2]).expect("migrar a v2");
 
@@ -322,7 +331,7 @@ mod tests {
             error,
             DbError::DatabaseNewer {
                 found: 99,
-                supported: 3
+                supported: 4
             }
         ));
 
@@ -360,7 +369,7 @@ mod tests {
             error,
             DbError::DatabaseNewer {
                 found: 99,
-                supported: 3
+                supported: 4
             }
         ));
     }

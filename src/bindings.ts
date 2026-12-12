@@ -14,9 +14,11 @@ export const commands = {
 	setCalendarVisible: (id: string, visible: boolean, options?: InvokeOptions) => __TAURI_INVOKE<Calendar>("set_calendar_visible", { id, visible }, options),
 	deleteCalendar: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_calendar", { id }, options),
 	updateSettings: (timezone: string, weekStart: number, options?: InvokeOptions) => __TAURI_INVOKE<Settings>("update_settings", { timezone, weekStart }, options),
-	listEvents: (rangeStart: string, rangeEnd: string, timezone: string, options?: InvokeOptions) => __TAURI_INVOKE<Event[]>("list_events", { rangeStart, rangeEnd, timezone }, options),
-	createEvent: (input: EventInput, options?: InvokeOptions) => __TAURI_INVOKE<Event>("create_event", { input }, options),
-	updateEvent: (id: string, input: EventInput, options?: InvokeOptions) => __TAURI_INVOKE<Event>("update_event", { id, input }, options),
+	listEvents: (rangeStart: string, rangeEnd: string, timezone: string, options?: InvokeOptions) => __TAURI_INVOKE<Event_Serialize[]>("list_events", { rangeStart, rangeEnd, timezone }, options),
+	createEvent: (input: EventInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Event_Serialize>("create_event", { input }, options),
+	updateEvent: (id: string, input: EventInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Event_Serialize>("update_event", { id, input }, options),
+	updateEventOccurrence: (id: string, occurrenceId: string, input: EventInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Event_Serialize>("update_event_occurrence", { id, occurrenceId, input }, options),
+	deleteEventOccurrence: (id: string, occurrenceId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_event_occurrence", { id, occurrenceId }, options),
 	deleteEvent: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_event", { id }, options),
 };
 
@@ -86,8 +88,63 @@ export type Calendar = {
 	sortOrder: number,
 };
 
-export type Event = {
+export type Event = Event_Serialize | Event_Deserialize;
+
+/**
+ *  Entrada del editor de eventos.
+ * 
+ *  `start`/`end` son fechas `YYYY-MM-DD` si el evento es de todo el día, o
+ *  horas locales `YYYY-MM-DDTHH:MM[:SS]` en `timezone` si tiene hora.
+ */
+export type EventInput = EventInput_Serialize | EventInput_Deserialize;
+
+/**
+ *  Entrada del editor de eventos.
+ * 
+ *  `start`/`end` son fechas `YYYY-MM-DD` si el evento es de todo el día, o
+ *  horas locales `YYYY-MM-DDTHH:MM[:SS]` en `timezone` si tiene hora.
+ */
+export type EventInput_Deserialize = {
+	calendarId: string,
+	title: string,
+	description: string,
+	location: string,
+	url: string,
+	start: string,
+	end: string,
+	allDay: boolean,
+	timezone: string,
+	status: string,
+	rrule?: string | null,
+};
+
+/**
+ *  Entrada del editor de eventos.
+ * 
+ *  `start`/`end` son fechas `YYYY-MM-DD` si el evento es de todo el día, o
+ *  horas locales `YYYY-MM-DDTHH:MM[:SS]` en `timezone` si tiene hora.
+ */
+export type EventInput_Serialize = {
+	calendarId: string,
+	title: string,
+	description: string,
+	location: string,
+	url: string,
+	start: string,
+	end: string,
+	allDay: boolean,
+	timezone: string,
+	status: string,
+	rrule: string | null,
+};
+
+export type Event_Deserialize = {
+	/**  Identificador del evento maestro. */
 	id: string,
+	/**  Clave local de la ocurrencia; vacía si el evento no se repite. */
+	occurrenceId: string,
+	recurring: boolean,
+	rrule?: string | null,
 	calendarId: string,
 	title: string,
 	description: string,
@@ -104,20 +161,24 @@ export type Event = {
 	status: string,
 };
 
-/**
- *  Entrada del editor de eventos.
- * 
- *  `start`/`end` son fechas `YYYY-MM-DD` si el evento es de todo el día, o
- *  horas locales `YYYY-MM-DDTHH:MM[:SS]` en `timezone` si tiene hora.
- */
-export type EventInput = {
+export type Event_Serialize = {
+	/**  Identificador del evento maestro. */
+	id: string,
+	/**  Clave local de la ocurrencia; vacía si el evento no se repite. */
+	occurrenceId: string,
+	recurring: boolean,
+	rrule: string | null,
 	calendarId: string,
 	title: string,
 	description: string,
 	location: string,
 	url: string,
+	/**  UTC para eventos con hora; fecha para todo el día. */
 	start: string,
 	end: string,
+	/**  Hora local del evento o fecha si es de todo el día. */
+	startLocal: string,
+	endLocal: string,
 	allDay: boolean,
 	timezone: string,
 	status: string,
