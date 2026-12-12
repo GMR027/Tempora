@@ -15,7 +15,7 @@
 | F1 | Calendarios y armazón | Aprobada | 2026-12-11 | [REPORTE.md](reportes/fase-1/REPORTE.md) | Tag `fase-1-aprobada` |
 | F2 | Eventos y vistas | Aprobada | 2026-12-11 | [REPORTE.md](reportes/fase-2/REPORTE.md) | Tag `fase-2-aprobada`; 49 Rust, 28 web, 1 E2E |
 | F3 | Recurrencia y zonas horarias | Aprobada | 2026-12-12 | [REPORTE.md](reportes/fase-3/REPORTE.md) | Tag `fase-3-aprobada` |
-| F4 | Tareas y búsqueda | En revisión | 2026-12-12 | [REPORTE.md](reportes/fase-4/REPORTE.md) | 94 Rust, 57 web, 6 E2E; búsqueda 10k en 1,70 ms; 10k series en 148 ms |
+| F4 | Tareas y búsqueda | En revisión | 2026-12-12 | [REPORTE.md](reportes/fase-4/REPORTE.md) | 99 Rust, 57 web, 6 E2E; búsqueda 10k en 1,61 ms; 10k series en 96 ms; fuera de rango 103 ms |
 | F5 | Portabilidad de datos + checkpoint Android | Pendiente | — | — | — |
 | F6 | Recordatorios Linux | Pendiente | — | — | — |
 | F7 | Recordatorios Android | Pendiente | — | — | Requiere teléfono físico |
@@ -57,4 +57,4 @@
 - **2026-12-11** — F3 corregida tras revisión: DST en fin de ocurrencia, alcance «esta vez» por defecto con datos del maestro, UNTIL al mover instancia, todo el día en medianoche DST, `.before` en expansión, filtro local de todo el día, validación RRULE y evidencia 4/4. 76 Rust, 32 web, 4 E2E; 5 años 2,80 ms, 50 series 9,80 ms.
 - **2026-12-12** — F3 **aprobada** por el usuario. Rama fusionada en `main`, tag `fase-3-aprobada`. Siguiente fase pendiente: F4 · Tareas y búsqueda.
 - **2026-12-12** — F4 iniciada: tareas, FTS5, búsqueda con filtros y UI.
-- **2026-12-12** — F4 construida y en revisión: tareas con estado/prioridad/vencimiento, superposición en FullCalendar, FTS5 con disparadores, búsqueda agrupada con filtros y 6 E2E. 94 Rust, 57 web; búsqueda 10k en 1,70 ms; 10k series en 148 ms.
+- **2026-12-12** — F4 construida y en revisión: tareas con estado/prioridad/vencimiento, superposición en FullCalendar, FTS5 con disparadores, búsqueda agrupada con filtros y 6 E2E. 99 Rust, 57 web; búsqueda 10k en 1,61 ms; 10k series en 96 ms; fuera de rango 103 ms.

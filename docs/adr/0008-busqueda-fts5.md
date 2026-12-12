@@ -15,6 +15,7 @@ La búsqueda debe encontrar eventos y tareas por título, descripción y ubicaci
 - **Consulta saneada:** el texto del usuario se divide en tokens alfanuméricos y se convierte en prefijos entre comillas. La sintaxis de FTS5 nunca se interpreta como código de búsqueda.
 - **Filtros en SQL antes del límite:** la consulta FTS se une con `events`/`tasks` y aplica usuario, calendario y fechas antes del `LIMIT` (en eventos no recurrentes y en el vencimiento de tareas). Los maestros recurrentes con filtro de fechas se incluyen y la fecha se comprueba al expandir, porque depende del RRULE. Así un filtro no se pierde por el orden de relevancia.
 - **Corte temprano:** la búsqueda deja de procesar coincidencias al alcanzar 50 resultados, aunque el límite de candidatos FTS sea 10 000.
+- **Series terminadas:** si una regla con `UNTIL` o `COUNT` diario/semanal sin `BY*` termina antes del rango, se descarta sin expandirla. Las reglas mensuales/anuales y las series con excepciones se expanden siempre, para no perder ocurrencias movidas o saltos de mes.
 - **Series recurrentes:** con filtro de fechas se devuelve la primera ocurrencia que cae en el rango, expandida por el motor de F3; sin filtro se devuelve el maestro.
 - **Límites:** hasta 10 000 coincidencias FTS por tipo y 50 resultados por grupo. Usuario, calendario y fechas se aplican en SQL antes del límite; si no, un filtro podría perder coincidencias válidas.
 

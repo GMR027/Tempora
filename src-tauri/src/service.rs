@@ -1333,11 +1333,11 @@ fn expand_recurring(
     Ok(output)
 }
 
-fn get_event(conn: &Connection, id: &str) -> Result<Option<Event>, ServiceError> {
-    let Some(user_id) = local_user_id(conn)? else {
-        return Ok(None);
-    };
-
+fn get_event_for_user(
+    conn: &Connection,
+    user_id: &str,
+    id: &str,
+) -> Result<Option<Event>, ServiceError> {
     conn.query_row(
         "SELECT id, calendar_id, title, description, location, url,
                 start_utc, end_utc, start_local, end_local, all_day, timezone, status, rrule
@@ -1347,6 +1347,13 @@ fn get_event(conn: &Connection, id: &str) -> Result<Option<Event>, ServiceError>
     )
     .optional()
     .map_err(Into::into)
+}
+
+fn get_event(conn: &Connection, id: &str) -> Result<Option<Event>, ServiceError> {
+    let Some(user_id) = local_user_id(conn)? else {
+        return Ok(None);
+    };
+    get_event_for_user(conn, &user_id, id)
 }
 
 pub fn create_event(conn: &mut Connection, input: &EventInput) -> Result<Event, ServiceError> {
@@ -2050,6 +2057,119 @@ fn fts_task_ids(
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
+/// Determina si una serie finita terminó antes del inicio del rango.
+///
+/// Es una cota segura: solo se descarta cuando la regla tiene `UNTIL` o un
+/// `COUNT` con frecuencia simple y sin componentes `BY*`. En los demás casos
+/// se devuelve `false` y la serie se expande como siempre.
+fn rule_ended_before(master: &Event, range_start: DateTime<Utc>, range_start_date: &str) -> bool {
+    let Some(rule) = master.rrule.as_deref() else {
+        return false;
+    };
+    let Ok(timezone) = master.timezone.parse::<Tz>() else {
+        return false;
+    };
+    let range_local = range_start.with_timezone(&timezone).naive_local();
+
+    let start_local = if master.all_day {
+        let Ok(date) = parse_date(&master.start_local) else {
+            return false;
+        };
+        let Some(start) = date.and_hms_opt(0, 0, 0) else {
+            return false;
+        };
+        start
+    } else {
+        match parse_local_datetime(&master.start_local) {
+            Ok(start) => start,
+            Err(_) => return false,
+        }
+    };
+    let end_local = if master.all_day {
+        match parse_date(&master.end_local) {
+            Ok(date) => date.and_hms_opt(0, 0, 0).unwrap_or(start_local),
+            Err(_) => return false,
+        }
+    } else {
+        match parse_local_datetime(&master.end_local) {
+            Ok(end) => end,
+            Err(_) => return false,
+        }
+    };
+    let duration = end_local - start_local;
+
+    let mut properties = std::collections::HashMap::new();
+    for part in rule.split(';') {
+        if let Some((key, value)) = part.split_once('=') {
+            properties.insert(key.to_ascii_uppercase(), value.to_string());
+        }
+    }
+
+    // UNTIL: la última ocurrencia no puede empezar después de ese instante.
+    if let Some(until) = properties.get("UNTIL") {
+        let Some(bound) = parse_rule_until(until, &timezone) else {
+            return false;
+        };
+        let last_end = bound + duration;
+        return if master.all_day {
+            let last_date = last_end.format("%Y-%m-%d").to_string();
+            last_date.as_str() <= range_start_date
+        } else {
+            last_end < range_local
+        };
+    }
+
+    let Some(count) = properties
+        .get("COUNT")
+        .and_then(|value| value.parse::<i64>().ok())
+    else {
+        return false;
+    };
+    if count < 1 || properties.keys().any(|key| key.starts_with("BY")) {
+        return false;
+    }
+    let Some(frequency) = properties.get("FREQ").map(String::as_str) else {
+        return false;
+    };
+    let interval = properties
+        .get("INTERVAL")
+        .and_then(|value| value.parse::<u32>().ok())
+        .unwrap_or(1)
+        .max(1);
+    let steps = (count.saturating_sub(1)).saturating_mul(i64::from(interval));
+    let last_start = match frequency {
+        "DAILY" => start_local.checked_add_signed(chrono::Duration::days(steps)),
+        "WEEKLY" => start_local.checked_add_signed(chrono::Duration::weeks(steps)),
+        // Mensual/anual no se optimizan con aritmética de meses: COUNT puede
+        // saltar meses sin el día (31 de enero → 31 de marzo).
+        _ => None,
+    };
+    let Some(last_start) = last_start else {
+        return false;
+    };
+    let last_end = last_start + duration;
+    if master.all_day {
+        let last_date = last_end.format("%Y-%m-%d").to_string();
+        last_date.as_str() <= range_start_date
+    } else {
+        last_end < range_local
+    }
+}
+
+fn parse_rule_until(value: &str, timezone: &Tz) -> Option<NaiveDateTime> {
+    if let Ok(utc) = NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%SZ") {
+        return Some(utc.and_utc().with_timezone(timezone).naive_local());
+    }
+    for format in ["%Y%m%dT%H%M%S", "%Y%m%dT%H%M"] {
+        if let Ok(local) = NaiveDateTime::parse_from_str(value, format) {
+            return Some(local);
+        }
+    }
+    NaiveDate::parse_from_str(value, "%Y%m%d")
+        .ok()
+        .and_then(|date| date.and_hms_opt(23, 59, 59))
+}
+
 fn local_day_start_utc(timezone: Tz, date: NaiveDate) -> Option<DateTime<Utc>> {
     (0..4).find_map(|hour| {
         let local = date.and_hms_opt(hour, 0, 0)?;
@@ -2165,6 +2285,17 @@ pub fn search(
     // devuelve la primera ocurrencia que cae en el rango.
     let mut events: Vec<Event> = Vec::new();
     let mut masters: Vec<Event> = Vec::new();
+    // Una serie terminada puede tener una ocurrencia movida al rango; esas
+    // series no se descartan por la cota del RRULE.
+    let overridden_event_ids: std::collections::HashSet<String> = {
+        let mut statement = conn.prepare(
+            "SELECT DISTINCT event_id FROM event_overrides
+             WHERE user_id = ?1 AND deleted_at IS NULL",
+        )?;
+        let rows = statement.query_map([&user_id], |row| row.get::<_, String>(0))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+
     let event_window = EventSearchWindow {
         user_id: &user_id,
         calendar_filter,
@@ -2176,7 +2307,7 @@ pub fn search(
     };
     if let Some(matcher) = &matcher {
         for id in fts_event_ids(conn, matcher, &event_window)? {
-            if let Some(event) = get_event(conn, &id)? {
+            if let Some(event) = get_event_for_user(conn, &user_id, &id)? {
                 masters.push(event);
             }
         }
@@ -2227,6 +2358,13 @@ pub fn search(
             continue;
         };
 
+        if master.recurring
+            && !overridden_event_ids.contains(&master.id)
+            && rule_ended_before(&master, range_start, &range_start_date)
+        {
+            continue;
+        }
+
         if master.recurring {
             let exdates = load_exdates(conn, &user_id, &master.id)?;
             let overrides = load_overrides(conn, &user_id, &master)?;
@@ -2272,9 +2410,6 @@ pub fn search(
     let mut tasks: Vec<Task> = Vec::new();
     if let Some(matcher) = &matcher {
         for id in fts_task_ids(conn, matcher, &user_id, calendar_filter, date_filter)? {
-            if tasks.len() >= MAX_SEARCH_RESULTS {
-                break;
-            }
             let Some(task) = get_task(conn, &id)? else {
                 continue;
             };
@@ -2284,9 +2419,6 @@ pub fn search(
         }
     } else {
         for task in list_tasks(conn)? {
-            if tasks.len() >= MAX_SEARCH_RESULTS {
-                break;
-            }
             if task_is_in_filters(&task, calendar_filter, date_filter) {
                 tasks.push(task);
             }
@@ -4783,6 +4915,245 @@ mod tests {
                 .events
                 .iter()
                 .any(|event| event.title == "Reunión diaria")
+        );
+    }
+
+    #[test]
+    fn descarta_series_terminadas_segun_su_regla() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let range_start = DateTime::parse_from_rfc3339("2026-06-01T00:00:00Z")
+            .expect("fecha")
+            .with_timezone(&Utc);
+
+        let create =
+            |start: &str, end: &str, rule: &str| recurring_input(&calendar.id, start, end, rule);
+
+        let old_daily = create("2000-01-01T09:00", "2000-01-01T10:00", "FREQ=DAILY;COUNT=1");
+        let old_daily = create_event(&mut conn, &old_daily).expect("diaria vieja");
+        assert!(rule_ended_before(&old_daily, range_start, "2026-06-01"));
+
+        let old_until = create(
+            "2000-01-01T09:00",
+            "2000-01-01T10:00",
+            "FREQ=WEEKLY;UNTIL=20050101T000000Z",
+        );
+        let old_until = create_event(&mut conn, &old_until).expect("semanal con until");
+        assert!(rule_ended_before(&old_until, range_start, "2026-06-01"));
+
+        let timezone: Tz = "America/Mexico_City".parse().expect("zona");
+        assert!(parse_rule_until("20050101", &timezone).is_some());
+        assert!(parse_rule_until("20050101T000000", &timezone).is_some());
+        assert!(parse_rule_until("20050101T000000Z", &timezone).is_some());
+        assert!(parse_rule_until("no-es-fecha", &timezone).is_none());
+
+        let future = create(
+            "2026-05-01T09:00",
+            "2026-05-01T10:00",
+            "FREQ=DAILY;COUNT=100",
+        );
+        let future = create_event(&mut conn, &future).expect("futura");
+        assert!(!rule_ended_before(&future, range_start, "2026-06-01"));
+
+        let with_by = create(
+            "2000-01-01T09:00",
+            "2000-01-01T10:00",
+            "FREQ=WEEKLY;BYDAY=MO;COUNT=2",
+        );
+        let with_by = create_event(&mut conn, &with_by).expect("con BYDAY");
+        assert!(!rule_ended_before(&with_by, range_start, "2026-06-01"));
+
+        let infinite = create("2000-01-01T09:00", "2000-01-01T10:00", "FREQ=DAILY");
+        let infinite = create_event(&mut conn, &infinite).expect("infinita");
+        assert!(!rule_ended_before(&infinite, range_start, "2026-06-01"));
+
+        let old_monthly = create(
+            "2000-01-01T09:00",
+            "2000-01-01T10:00",
+            "FREQ=MONTHLY;COUNT=2",
+        );
+        let old_monthly = create_event(&mut conn, &old_monthly).expect("mensual");
+        assert!(!rule_ended_before(&old_monthly, range_start, "2026-06-01"));
+
+        let old_yearly = create(
+            "2000-01-01T09:00",
+            "2000-01-01T10:00",
+            "FREQ=YEARLY;COUNT=2",
+        );
+        let old_yearly = create_event(&mut conn, &old_yearly).expect("anual");
+        assert!(!rule_ended_before(&old_yearly, range_start, "2026-06-01"));
+
+        let mut all_day = recurring_input(
+            &calendar.id,
+            "2000-01-01",
+            "2000-01-02",
+            "FREQ=DAILY;COUNT=1",
+        );
+        all_day.all_day = true;
+        let all_day = create_event(&mut conn, &all_day).expect("todo el día");
+        assert!(rule_ended_before(&all_day, range_start, "2026-06-01"));
+    }
+
+    #[test]
+    fn serie_mensual_con_dia_31_no_se_descarta() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let mut input = recurring_input(
+            &calendar.id,
+            "2026-01-31T09:00",
+            "2026-01-31T10:00",
+            "FREQ=MONTHLY;COUNT=2",
+        );
+        input.title = "Reunión mensual".into();
+        create_event(&mut conn, &input).expect("serie");
+
+        let results = search(
+            &conn,
+            "reunion",
+            None,
+            Some("2026-03-31"),
+            Some("2026-03-31"),
+            "America/Mexico_City",
+        )
+        .expect("búsqueda");
+        assert_eq!(results.events.len(), 1);
+        assert_eq!(
+            results.events[0].occurrence_id,
+            "2026-03-31T09:00:00".to_string()
+        );
+    }
+
+    #[test]
+    fn serie_terminada_con_ocurrencia_movida_se_encuentra() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let mut input = recurring_input(
+            &calendar.id,
+            "2000-01-01T09:00",
+            "2000-01-01T10:00",
+            "FREQ=DAILY;COUNT=1",
+        );
+        input.title = "Reunión movida".into();
+        let master = create_event(&mut conn, &input).expect("serie");
+
+        let mut moved = input.clone();
+        moved.start = "2026-06-01T09:00".into();
+        moved.end = "2026-06-01T10:00".into();
+        update_event_occurrence(&mut conn, &master.id, "2000-01-01T09:00:00", &moved)
+            .expect("mover ocurrencia");
+
+        let results = search(
+            &conn,
+            "reunion",
+            None,
+            Some("2026-06-01"),
+            Some("2026-06-01"),
+            "America/Mexico_City",
+        )
+        .expect("búsqueda");
+        assert_eq!(results.events.len(), 1);
+        assert_eq!(results.events[0].start_local, "2026-06-01T09:00:00");
+    }
+
+    #[test]
+    fn busqueda_de_tareas_incluye_pendientes_entre_muchas_completadas() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let user: String = conn
+            .query_row(
+                "SELECT id FROM users WHERE deleted_at IS NULL LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .expect("usuario");
+
+        {
+            let tx = conn.transaction().expect("transacción");
+            for index in 0..60 {
+                tx.execute(
+                    "INSERT INTO tasks
+                        (id, user_id, calendar_id, title, description, status, priority,
+                         due_local, completed_at, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, 'Comun', '', 'completed', 0, '2026-06-01',
+                             '2026-06-01T10:00:00Z', '2026-01-01T00:00:00Z',
+                             '2026-01-01T00:00:00Z')",
+                    params![format!("completada-{index}"), user, calendar.id],
+                )
+                .expect("tarea completada");
+            }
+            tx.execute(
+                "INSERT INTO tasks
+                    (id, user_id, calendar_id, title, description, status, priority,
+                     due_local, created_at, updated_at)
+                 VALUES ('pendiente', ?1, ?2, 'Comun pendiente', '', 'pending', 3,
+                         '2026-12-01', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                params![user, calendar.id],
+            )
+            .expect("tarea pendiente");
+            tx.commit().expect("commit");
+        }
+
+        let results =
+            search(&conn, "comun", None, None, None, "America/Mexico_City").expect("búsqueda");
+        assert_eq!(results.tasks.len(), MAX_SEARCH_RESULTS);
+        assert_eq!(results.tasks[0].id, "pendiente");
+    }
+
+    #[test]
+    fn busqueda_omite_series_terminadas_fuera_del_rango() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+
+        {
+            let tx = conn.transaction().expect("transacción");
+            for index in 0..9_999 {
+                tx.execute(
+                    "INSERT INTO events
+                        (id, user_id, calendar_id, title, description, start_utc, end_utc,
+                         start_local, end_local, timezone, all_day, status, rrule, created_at,
+                         updated_at)
+                     VALUES (?1, (SELECT id FROM users LIMIT 1), ?2, 'Reunión vieja', '',
+                             '2000-01-01T09:00:00Z', '2000-01-01T10:00:00Z',
+                             '2000-01-01T09:00:00', '2000-01-01T10:00:00', 'UTC', 0,
+                             'confirmed', 'FREQ=DAILY;COUNT=1',
+                             '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                    params![format!("vieja-{index}"), calendar.id],
+                )
+                .expect("serie vieja");
+            }
+            tx.execute(
+                "INSERT INTO events
+                    (id, user_id, calendar_id, title, description, start_utc, end_utc,
+                     start_local, end_local, timezone, all_day, status, created_at, updated_at)
+                 VALUES ('puntual', (SELECT id FROM users LIMIT 1), ?1, 'Reunión puntual', '',
+                         '2026-06-01T10:00:00Z', '2026-06-01T11:00:00Z',
+                         '2026-06-01T10:00:00', '2026-06-01T11:00:00', 'UTC', 0,
+                         'confirmed', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                [&calendar.id],
+            )
+            .expect("evento puntual");
+            tx.commit().expect("commit");
+        }
+
+        let started = std::time::Instant::now();
+        let results = search(
+            &conn,
+            "reunion",
+            None,
+            Some("2026-06-01"),
+            Some("2026-06-02"),
+            "America/Mexico_City",
+        )
+        .expect("búsqueda");
+        let elapsed = started.elapsed();
+        println!("10 000 series fuera de rango: {elapsed:?}");
+
+        assert_eq!(results.events.len(), 1);
+        assert_eq!(results.events[0].id, "puntual");
+        let threshold = if cfg!(debug_assertions) { 1000 } else { 200 };
+        assert!(
+            elapsed.as_millis() < threshold,
+            "la búsqueda debe tardar menos de {threshold} ms, tardó {elapsed:?}"
         );
     }
 
