@@ -71,7 +71,8 @@ Casos cubiertos:
 - Filtros por calendario y fechas; tareas sin vencimiento excluidas de un rango; rangos inválidos o incompletos.
 - Consistencia del índice tras crear, editar y borrar eventos y tareas.
 - Serie recurrente: maestro sin rango y ocurrencia concreta con filtro de fecha.
-- Búsqueda con 10 000 entidades y E2E de tareas, superposición, completar y búsqueda sin acentos.
+- Búsqueda con 10 000 entidades y con 10 000 series recurrentes bajo filtro de fechas.
+- E2E de tareas, superposición, completar y búsqueda sin acentos.
 
 ## 6. Rendimiento
 
@@ -123,6 +124,7 @@ Sin P0. El revisor encontró un P1 y dos P2; todos se corrigieron:
 | P3 | Evidencia manual incompleta y capturas E2E sobrescritas | La verificación incluye las tres tareas y la consulta; Playwright escribe en `test-results/` y la evidencia final se copia de forma deliberada. |
 | P3 | Etiqueta ambigua en la casilla de una tarea cancelada | Etiqueta específica «Tarea cancelada: …». |
 | P3 | Afirmaciones imprecisas del reporte | Se corrigieron invalidación, reapertura desde el panel y semántica del límite. |
+| P3 rendimiento | 10 000 series recurrentes con filtro de fechas superaban los 200 ms en la medición del revisor | Corte temprano al alcanzar 50 resultados: **148,31 ms release**, con test y evidencia propios. |
 
 La limitación de excepciones no indexadas por título propio sigue documentada; la navegación avanzada por teclado en resultados y el retorno de foco en modales se dejan para F9.
 
