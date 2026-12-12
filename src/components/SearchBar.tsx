@@ -103,6 +103,7 @@ export default function SearchBar({
         aria-expanded={open}
         aria-label="Buscar"
         className="w-56 rounded border border-neutral-600 bg-neutral-950 px-3 py-1.5 text-sm placeholder:text-neutral-500"
+        maxLength={200}
         onChange={(event) => {
           setTerm(event.target.value);
           setOpen(true);
