@@ -24,6 +24,7 @@ Antes de responder cualquier otra cosa, antes de leer código y antes de tocar a
 - Si aparecen bugs P0 (pérdida de datos/crash) o P1 (función principal rota), se corrigen antes de cerrar.
 - Las duraciones son estimaciones; se recalibran tras cada fase.
 - F7 y F8 requieren un teléfono Android físico conectado por USB (en Asahi ARM64 no hay emulador oficial).
+- **Estilos:** hasta F9 solo estilos mínimos y funcionales con Tailwind. El diseño visual se define en F9 con Google Stitch; no invertir tiempo en pulido visual antes.
 
 ## Dónde está la información
 

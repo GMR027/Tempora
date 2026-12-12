@@ -27,6 +27,8 @@ build-flatpak/
 repo/
 *.flatpak
 *.flatpakrepo
+flatpak/tempora
+flatpak/icon.png
 
 # Entorno
 .env

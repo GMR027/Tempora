@@ -1,0 +1,27 @@
+app-id: io.github.gmr027.tempora
+runtime: org.gnome.Platform
+runtime-version: "50"
+sdk: org.gnome.Sdk
+command: tempora
+
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --talk-name=org.freedesktop.Notifications
+
+modules:
+  - name: tempora
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 tempora /app/bin/tempora
+      - install -Dm644 io.github.gmr027.tempora.desktop /app/share/applications/io.github.gmr027.tempora.desktop
+      - install -Dm644 icon.png /app/share/icons/hicolor/512x512/apps/io.github.gmr027.tempora.png
+    sources:
+      - type: file
+        path: tempora
+      - type: file
+        path: io.github.gmr027.tempora.desktop
+      - type: file
+        path: icon.png

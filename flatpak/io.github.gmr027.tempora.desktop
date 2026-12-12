@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Tempora
+Comment=Calendario personal local-first
+Exec=tempora
+Icon=io.github.gmr027.tempora
+Terminal=false
+Type=Application
+Categories=Office;Calendar;
+StartupWMClass=Tempora
