@@ -3,14 +3,16 @@
 //! Las comandos Tauri son envoltorios finos; aquí viven validaciones,
 //! transacciones y consultas para poder probarlas sin GUI.
 
-use chrono::{DateTime, NaiveDate, NaiveDateTime, SecondsFormat, TimeZone, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, SecondsFormat, TimeZone, Utc};
 use chrono_tz::Tz;
 use rrule::{RRule, RRuleSet, Unvalidated};
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
 use crate::db::DbError;
-use crate::models::{Bootstrap, Calendar, Event, EventInput, Settings};
+use crate::models::{
+    Bootstrap, Calendar, Event, EventInput, SearchResults, Settings, Task, TaskInput,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServiceError {
@@ -30,7 +32,7 @@ pub enum ServiceError {
     CalendarNotFound,
     #[error("no se puede eliminar el último calendario")]
     LastCalendar,
-    #[error("no se puede eliminar un calendario con eventos")]
+    #[error("no se puede eliminar un calendario con eventos o tareas")]
     CalendarHasEvents,
     #[error("has alcanzado el límite de 50 calendarios")]
     TooManyCalendars,
@@ -56,6 +58,20 @@ pub enum ServiceError {
     RecurrenceTooLarge,
     #[error("la ocurrencia no es válida")]
     InvalidOccurrence,
+    #[error("el título de la tarea no puede estar vacío")]
+    InvalidTaskTitle,
+    #[error("el título de la tarea no puede superar 200 caracteres")]
+    TaskTitleTooLong,
+    #[error("el estado de la tarea no es válido")]
+    InvalidTaskStatus,
+    #[error("la prioridad de la tarea debe estar entre 0 y 3")]
+    InvalidTaskPriority,
+    #[error("la fecha de vencimiento no es válida")]
+    InvalidTaskDue,
+    #[error("la tarea no existe")]
+    TaskNotFound,
+    #[error("el rango de fechas de la búsqueda no es válido; indica desde y hasta")]
+    InvalidSearchDate,
     #[error(transparent)]
     Db(#[from] DbError),
     #[error(transparent)]
@@ -450,7 +466,12 @@ pub fn delete_calendar(conn: &mut Connection, id: &str) -> Result<(), ServiceErr
         [id],
         |row| row.get(0),
     )?;
-    if events > 0 || overrides > 0 {
+    let tasks: i64 = tx.query_row(
+        "SELECT count(*) FROM tasks WHERE calendar_id = ?1 AND deleted_at IS NULL",
+        [id],
+        |row| row.get(0),
+    )?;
+    if events > 0 || overrides > 0 || tasks > 0 {
         return Err(ServiceError::CalendarHasEvents);
     }
 
@@ -1662,6 +1683,484 @@ pub fn delete_event(conn: &mut Connection, id: &str) -> Result<(), ServiceError>
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// Tareas (F4)
+// ---------------------------------------------------------------------------
+
+struct StoredTask {
+    title: String,
+    description: String,
+    status: String,
+    priority: i32,
+    due_local: Option<String>,
+}
+
+fn clean_task_title(value: &str) -> Result<String, ServiceError> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Err(ServiceError::InvalidTaskTitle);
+    }
+    if value.chars().count() > 200 {
+        return Err(ServiceError::TaskTitleTooLong);
+    }
+    if value.chars().any(char::is_control) {
+        return Err(ServiceError::InvalidTaskTitle);
+    }
+    Ok(value.to_string())
+}
+
+fn validate_task_status(status: &str) -> Result<&str, ServiceError> {
+    match status.trim() {
+        "pending" | "completed" | "cancelled" => Ok(status.trim()),
+        _ => Err(ServiceError::InvalidTaskStatus),
+    }
+}
+
+fn normalize_task(
+    conn: &Connection,
+    user_id: &str,
+    input: &TaskInput,
+) -> Result<StoredTask, ServiceError> {
+    let title = clean_task_title(&input.title)?;
+    let description = clean_event_text(&input.description, 4000, "la descripción", true)?;
+    let status = validate_task_status(&input.status)?.to_string();
+    if !(0..=3).contains(&input.priority) {
+        return Err(ServiceError::InvalidTaskPriority);
+    }
+
+    let due_local = match input.due_local.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(raw) => {
+            let date = NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+                .map_err(|_| ServiceError::InvalidTaskDue)?;
+            if !(1900..=2200).contains(&date.year()) {
+                return Err(ServiceError::InvalidTaskDue);
+            }
+            Some(date.format("%Y-%m-%d").to_string())
+        }
+    };
+
+    let calendar_exists: i64 = conn.query_row(
+        "SELECT count(*) FROM calendars
+         WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
+        params![input.calendar_id, user_id],
+        |row| row.get(0),
+    )?;
+    if calendar_exists == 0 {
+        return Err(ServiceError::CalendarNotFound);
+    }
+
+    Ok(StoredTask {
+        title,
+        description,
+        status,
+        priority: input.priority,
+        due_local,
+    })
+}
+
+fn row_to_task(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
+    Ok(Task {
+        id: row.get(0)?,
+        calendar_id: row.get(1)?,
+        title: row.get(2)?,
+        description: row.get(3)?,
+        status: row.get(4)?,
+        priority: row.get(5)?,
+        due_local: row.get(6)?,
+        completed_at: row.get(7)?,
+    })
+}
+
+const TASK_COLUMNS: &str =
+    "id, calendar_id, title, description, status, priority, due_local, completed_at";
+
+pub fn list_tasks(conn: &Connection) -> Result<Vec<Task>, ServiceError> {
+    let Some(user_id) = local_user_id(conn)? else {
+        return Ok(Vec::new());
+    };
+
+    let mut statement = conn.prepare(&format!(
+        "SELECT {TASK_COLUMNS}
+         FROM tasks
+         WHERE user_id = ?1 AND deleted_at IS NULL
+         ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'cancelled' THEN 1 ELSE 2 END,
+                  CASE WHEN due_local IS NULL THEN 1 ELSE 0 END,
+                  due_local, priority DESC, title"
+    ))?;
+    let rows = statement.query_map([&user_id], row_to_task)?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(Into::into)
+}
+
+fn get_task(conn: &Connection, id: &str) -> Result<Option<Task>, ServiceError> {
+    let Some(user_id) = local_user_id(conn)? else {
+        return Ok(None);
+    };
+
+    conn.query_row(
+        &format!(
+            "SELECT {TASK_COLUMNS}
+             FROM tasks WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL"
+        ),
+        params![id, user_id],
+        row_to_task,
+    )
+    .optional()
+    .map_err(Into::into)
+}
+
+pub fn create_task(conn: &mut Connection, input: &TaskInput) -> Result<Task, ServiceError> {
+    let user_id = local_user_id(conn)?.ok_or(ServiceError::NotOnboarded)?;
+    let stored = normalize_task(conn, &user_id, input)?;
+    let id = Uuid::now_v7().to_string();
+    let timestamp = now();
+    let completed_at = (stored.status == "completed").then(|| timestamp.clone());
+
+    conn.execute(
+        "INSERT INTO tasks
+            (id, user_id, calendar_id, title, description, status, priority, due_local,
+             completed_at, created_at, updated_at, revision, origin)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, 1, 'local')",
+        params![
+            id,
+            user_id,
+            input.calendar_id,
+            stored.title,
+            stored.description,
+            stored.status,
+            stored.priority,
+            stored.due_local,
+            completed_at,
+            timestamp
+        ],
+    )?;
+
+    get_task(conn, &id)?.ok_or(ServiceError::TaskNotFound)
+}
+
+pub fn update_task(
+    conn: &mut Connection,
+    id: &str,
+    input: &TaskInput,
+) -> Result<Task, ServiceError> {
+    let user_id = local_user_id(conn)?.ok_or(ServiceError::NotOnboarded)?;
+    let stored = normalize_task(conn, &user_id, input)?;
+    let timestamp = now();
+
+    let updated = conn.execute(
+        "UPDATE tasks
+         SET calendar_id = ?2, title = ?3, description = ?4, status = ?5, priority = ?6,
+             due_local = ?7,
+             completed_at = CASE WHEN ?5 = 'completed' THEN COALESCE(completed_at, ?8)
+                                 ELSE NULL END,
+             revision = revision + 1, updated_at = ?8
+         WHERE id = ?1 AND user_id = ?9 AND deleted_at IS NULL",
+        params![
+            id,
+            input.calendar_id,
+            stored.title,
+            stored.description,
+            stored.status,
+            stored.priority,
+            stored.due_local,
+            timestamp,
+            user_id
+        ],
+    )?;
+    if updated == 0 {
+        return Err(ServiceError::TaskNotFound);
+    }
+
+    get_task(conn, id)?.ok_or(ServiceError::TaskNotFound)
+}
+
+pub fn set_task_status(
+    conn: &mut Connection,
+    id: &str,
+    status: &str,
+) -> Result<Task, ServiceError> {
+    let status = validate_task_status(status)?;
+    let user_id = local_user_id(conn)?.ok_or(ServiceError::NotOnboarded)?;
+    let timestamp = now();
+
+    let updated = conn.execute(
+        "UPDATE tasks
+         SET status = ?2,
+             completed_at = CASE WHEN ?2 = 'completed' THEN COALESCE(completed_at, ?3)
+                                 ELSE NULL END,
+             revision = revision + 1, updated_at = ?3
+         WHERE id = ?1 AND user_id = ?4 AND deleted_at IS NULL",
+        params![id, status, timestamp, user_id],
+    )?;
+    if updated == 0 {
+        return Err(ServiceError::TaskNotFound);
+    }
+
+    get_task(conn, id)?.ok_or(ServiceError::TaskNotFound)
+}
+
+pub fn delete_task(conn: &mut Connection, id: &str) -> Result<(), ServiceError> {
+    let user_id = local_user_id(conn)?.ok_or(ServiceError::NotOnboarded)?;
+    let updated = conn.execute(
+        "UPDATE tasks
+         SET deleted_at = ?2, revision = revision + 1, updated_at = ?2
+         WHERE id = ?1 AND user_id = ?3 AND deleted_at IS NULL",
+        params![id, now(), user_id],
+    )?;
+    if updated == 0 {
+        return Err(ServiceError::TaskNotFound);
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Búsqueda (F4)
+// ---------------------------------------------------------------------------
+
+const MAX_SEARCH_RESULTS: usize = 50;
+const MAX_SEARCH_MATCHES: usize = 500;
+
+fn parse_search_date(value: Option<&str>) -> Result<Option<NaiveDate>, ServiceError> {
+    let Some(raw) = value.map(str::trim).filter(|text| !text.is_empty()) else {
+        return Ok(None);
+    };
+    NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+        .map(Some)
+        .map_err(|_| ServiceError::InvalidSearchDate)
+}
+
+/// Convierte el texto libre en una consulta FTS5 segura.
+///
+/// Cada palabra se busca como prefijo y todas deben aparecer. Los signos de
+/// puntuación y las comillas del usuario se descartan, así que la sintaxis
+/// interna de FTS5 nunca llega a ejecutarse.
+fn fts_query(raw: &str) -> Option<String> {
+    let tokens: Vec<String> = raw
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|token| !token.is_empty())
+        .take(8)
+        .map(|token| format!("\"{}\"*", token.to_lowercase()))
+        .collect();
+    if tokens.is_empty() {
+        None
+    } else {
+        Some(tokens.join(" "))
+    }
+}
+
+fn fts_ids(conn: &Connection, kind: &str, matcher: &str) -> Result<Vec<String>, ServiceError> {
+    let mut statement = conn.prepare(
+        "SELECT entity_id FROM search_index
+         WHERE search_index MATCH ?1 AND kind = ?2
+         ORDER BY rank LIMIT ?3",
+    )?;
+    let rows = statement.query_map(params![matcher, kind, MAX_SEARCH_MATCHES as i64], |row| {
+        row.get::<_, String>(0)
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+fn local_day_start_utc(timezone: Tz, date: NaiveDate) -> Option<DateTime<Utc>> {
+    (0..4).find_map(|hour| {
+        let local = date.and_hms_opt(hour, 0, 0)?;
+        to_utc(timezone, local)
+    })
+}
+
+fn sort_event_results(events: &mut [Event]) {
+    events.sort_by(|left, right| {
+        left.start
+            .cmp(&right.start)
+            .then_with(|| left.title.cmp(&right.title))
+    });
+}
+
+fn sort_task_results(tasks: &mut [Task]) {
+    use std::cmp::Ordering;
+
+    fn status_rank(status: &str) -> i32 {
+        match status {
+            "pending" => 0,
+            "cancelled" => 1,
+            _ => 2,
+        }
+    }
+
+    tasks.sort_by(|left, right| {
+        status_rank(&left.status)
+            .cmp(&status_rank(&right.status))
+            .then_with(|| match (&left.due_local, &right.due_local) {
+                (Some(left), Some(right)) => left.cmp(right),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => Ordering::Equal,
+            })
+            .then_with(|| right.priority.cmp(&left.priority))
+            .then_with(|| left.title.cmp(&right.title))
+    });
+}
+
+fn task_is_in_filters(
+    task: &Task,
+    calendar_filter: Option<&str>,
+    date_filter: Option<(NaiveDate, NaiveDate)>,
+) -> bool {
+    if let Some(calendar_id) = calendar_filter
+        && task.calendar_id != calendar_id
+    {
+        return false;
+    }
+    match (&task.due_local, date_filter) {
+        (_, None) => true,
+        (None, Some(_)) => false,
+        (Some(due), Some((start, end))) => {
+            let due = due.as_str();
+            due >= start.format("%Y-%m-%d").to_string().as_str()
+                && due <= end.format("%Y-%m-%d").to_string().as_str()
+        }
+    }
+}
+
+pub fn search(
+    conn: &Connection,
+    query: &str,
+    calendar_id: Option<&str>,
+    start: Option<&str>,
+    end: Option<&str>,
+    timezone: &str,
+) -> Result<SearchResults, ServiceError> {
+    let user_id = local_user_id(conn)?.ok_or(ServiceError::NotOnboarded)?;
+    let timezone_text = clean_timezone(timezone)?;
+    let timezone: Tz = timezone_text
+        .parse()
+        .map_err(|_| ServiceError::InvalidTimezone(timezone_text.clone()))?;
+    let calendar_filter = calendar_id.map(str::trim).filter(|value| !value.is_empty());
+    let start_date = parse_search_date(start)?;
+    let end_date = parse_search_date(end)?;
+    if start_date.is_some() != end_date.is_some() {
+        return Err(ServiceError::InvalidSearchDate);
+    }
+    let date_filter = match (start_date, end_date) {
+        (Some(start), Some(end)) if start <= end => Some((start, end)),
+        (Some(_), Some(_)) => return Err(ServiceError::InvalidSearchDate),
+        _ => None,
+    };
+
+    let matcher = fts_query(query);
+    if matcher.is_none() && calendar_filter.is_none() && date_filter.is_none() {
+        return Ok(SearchResults {
+            events: Vec::new(),
+            tasks: Vec::new(),
+        });
+    }
+
+    let (range_start, range_end, range_start_date, range_end_date) =
+        if let Some((start, end)) = date_filter {
+            let range_start =
+                local_day_start_utc(timezone, start).ok_or(ServiceError::InvalidSearchDate)?;
+            let exclusive_end = end.succ_opt().ok_or(ServiceError::InvalidSearchDate)?;
+            let range_end = local_day_start_utc(timezone, exclusive_end)
+                .ok_or(ServiceError::InvalidSearchDate)?;
+            (
+                Some(range_start),
+                Some(range_end),
+                start.format("%Y-%m-%d").to_string(),
+                exclusive_end.format("%Y-%m-%d").to_string(),
+            )
+        } else {
+            (None, None, String::new(), String::new())
+        };
+
+    // Eventos: se parte de los maestros y, si hay filtro de fechas, se
+    // devuelve la primera ocurrencia que cae en el rango.
+    let mut events: Vec<Event> = Vec::new();
+    let mut masters: Vec<Event> = Vec::new();
+    if let Some(matcher) = &matcher {
+        for id in fts_ids(conn, "event", matcher)? {
+            let Some(event) = get_event(conn, &id)? else {
+                continue;
+            };
+            if calendar_filter
+                .map(|calendar_id| event.calendar_id == calendar_id)
+                .unwrap_or(true)
+            {
+                masters.push(event);
+            }
+        }
+    } else {
+        let mut statement = conn.prepare(
+            "SELECT id, calendar_id, title, description, location, url,
+                    start_utc, end_utc, start_local, end_local, all_day, timezone, status, rrule
+             FROM events
+             WHERE user_id = ?1 AND deleted_at IS NULL
+               AND (?2 IS NULL OR calendar_id = ?2)
+             ORDER BY start_utc, title",
+        )?;
+        masters = statement
+            .query_map(params![user_id, calendar_filter], row_to_event)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+    }
+
+    for master in masters {
+        let (Some(range_start), Some(range_end)) = (range_start, range_end) else {
+            events.push(master);
+            continue;
+        };
+
+        if master.recurring {
+            let exdates = load_exdates(conn, &user_id, &master.id)?;
+            let overrides = load_overrides(conn, &user_id, &master)?;
+            let mut occurrences = expand_recurring(
+                &master,
+                range_start,
+                range_end,
+                &range_start_date,
+                &range_end_date,
+                &exdates,
+                &overrides,
+            )?;
+            occurrences.sort_by(|left, right| left.start.cmp(&right.start));
+            if let Some(first) = occurrences.into_iter().next() {
+                events.push(first);
+            }
+        } else if event_overlaps(
+            &master,
+            range_start,
+            range_end,
+            &range_start_date,
+            &range_end_date,
+        ) {
+            events.push(master);
+        }
+    }
+    sort_event_results(&mut events);
+    events.truncate(MAX_SEARCH_RESULTS);
+
+    // Tareas.
+    let mut tasks: Vec<Task> = Vec::new();
+    if let Some(matcher) = &matcher {
+        for id in fts_ids(conn, "task", matcher)? {
+            let Some(task) = get_task(conn, &id)? else {
+                continue;
+            };
+            if task_is_in_filters(&task, calendar_filter, date_filter) {
+                tasks.push(task);
+            }
+        }
+    } else {
+        for task in list_tasks(conn)? {
+            if task_is_in_filters(&task, calendar_filter, date_filter) {
+                tasks.push(task);
+            }
+        }
+    }
+    sort_task_results(&mut tasks);
+    tasks.truncate(MAX_SEARCH_RESULTS);
+
+    Ok(SearchResults { events, tasks })
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -2031,6 +2530,17 @@ mod tests {
 
     fn december_range() -> (&'static str, &'static str) {
         ("2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z")
+    }
+
+    fn task_input(calendar_id: &str) -> TaskInput {
+        TaskInput {
+            calendar_id: calendar_id.to_string(),
+            title: "Pagar renta".into(),
+            description: "Casa".into(),
+            status: "pending".into(),
+            priority: 1,
+            due_local: Some("2026-12-20".into()),
+        }
     }
 
     #[test]
@@ -3258,5 +3768,516 @@ mod tests {
 
         drop(conn);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn crear_y_listar_tareas_ordena_pendientes_por_vencimiento() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+
+        let mut later = task_input(&calendar.id);
+        later.title = "Más tarde".into();
+        later.due_local = Some("2026-12-25".into());
+        create_task(&mut conn, &later).expect("más tarde");
+
+        let mut done = task_input(&calendar.id);
+        done.title = "Hecha".into();
+        done.status = "completed".into();
+        done.due_local = Some("2026-12-01".into());
+        create_task(&mut conn, &done).expect("hecha");
+
+        let mut no_due = task_input(&calendar.id);
+        no_due.title = "Sin fecha".into();
+        no_due.due_local = None;
+        create_task(&mut conn, &no_due).expect("sin fecha");
+
+        let mut earlier = task_input(&calendar.id);
+        earlier.title = "Antes".into();
+        earlier.priority = 3;
+        earlier.due_local = Some("2026-12-18".into());
+        create_task(&mut conn, &earlier).expect("antes");
+
+        let tasks = list_tasks(&conn).expect("listar");
+        assert_eq!(
+            tasks
+                .iter()
+                .map(|task| task.title.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Antes", "Más tarde", "Sin fecha", "Hecha"]
+        );
+        assert!(tasks[0].completed_at.is_none());
+        assert!(tasks[3].completed_at.is_some());
+        assert_eq!(tasks[0].priority, 3);
+    }
+
+    #[test]
+    fn transiciones_de_estado_actualizan_completed_at() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let task = create_task(&mut conn, &task_input(&calendar.id)).expect("crear");
+
+        let completed = set_task_status(&mut conn, &task.id, "completed").expect("completar");
+        assert_eq!(completed.status, "completed");
+        assert!(completed.completed_at.is_some());
+
+        let reopened = set_task_status(&mut conn, &task.id, "pending").expect("reabrir");
+        assert_eq!(reopened.status, "pending");
+        assert!(reopened.completed_at.is_none());
+
+        let cancelled = set_task_status(&mut conn, &task.id, "cancelled").expect("cancelar");
+        assert_eq!(cancelled.status, "cancelled");
+        assert!(cancelled.completed_at.is_none());
+
+        assert!(matches!(
+            set_task_status(&mut conn, &task.id, "doing"),
+            Err(ServiceError::InvalidTaskStatus)
+        ));
+        assert!(matches!(
+            set_task_status(&mut conn, "no-existe", "completed"),
+            Err(ServiceError::TaskNotFound)
+        ));
+    }
+
+    #[test]
+    fn valida_los_campos_de_una_tarea() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+
+        let mut invalid = task_input(&calendar.id);
+        invalid.title = "   ".into();
+        assert!(matches!(
+            create_task(&mut conn, &invalid),
+            Err(ServiceError::InvalidTaskTitle)
+        ));
+
+        let mut long_title = task_input(&calendar.id);
+        long_title.title = "a".repeat(201);
+        assert!(matches!(
+            create_task(&mut conn, &long_title),
+            Err(ServiceError::TaskTitleTooLong)
+        ));
+
+        let mut invalid_status = task_input(&calendar.id);
+        invalid_status.status = "doing".into();
+        assert!(matches!(
+            create_task(&mut conn, &invalid_status),
+            Err(ServiceError::InvalidTaskStatus)
+        ));
+
+        let mut invalid_priority = task_input(&calendar.id);
+        invalid_priority.priority = 4;
+        assert!(matches!(
+            create_task(&mut conn, &invalid_priority),
+            Err(ServiceError::InvalidTaskPriority)
+        ));
+
+        let mut invalid_due = task_input(&calendar.id);
+        invalid_due.due_local = Some("2026-02-30".into());
+        assert!(matches!(
+            create_task(&mut conn, &invalid_due),
+            Err(ServiceError::InvalidTaskDue)
+        ));
+
+        let mut old_due = task_input(&calendar.id);
+        old_due.due_local = Some("1800-01-01".into());
+        assert!(matches!(
+            create_task(&mut conn, &old_due),
+            Err(ServiceError::InvalidTaskDue)
+        ));
+
+        let mut foreign_calendar = task_input("no-existe");
+        foreign_calendar.title = "Ajena".into();
+        assert!(matches!(
+            create_task(&mut conn, &foreign_calendar),
+            Err(ServiceError::CalendarNotFound)
+        ));
+
+        let mut control = task_input(&calendar.id);
+        control.description = "Sala\u{0}".into();
+        assert!(matches!(
+            create_task(&mut conn, &control),
+            Err(ServiceError::InvalidEventText(_))
+        ));
+    }
+
+    #[test]
+    fn editar_y_borrar_una_tarea() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let task = create_task(&mut conn, &task_input(&calendar.id)).expect("crear");
+
+        let mut input = task_input(&calendar.id);
+        input.title = "Pagar luz".into();
+        input.priority = 3;
+        input.due_local = None;
+        input.status = "completed".into();
+        let updated = update_task(&mut conn, &task.id, &input).expect("editar");
+        assert_eq!(updated.title, "Pagar luz");
+        assert_eq!(updated.priority, 3);
+        assert!(updated.due_local.is_none());
+        assert!(updated.completed_at.is_some());
+
+        delete_task(&mut conn, &task.id).expect("borrar");
+        assert!(get_task(&conn, &task.id).expect("leer").is_none());
+        assert!(list_tasks(&conn).expect("listar").is_empty());
+        assert!(matches!(
+            delete_task(&mut conn, &task.id),
+            Err(ServiceError::TaskNotFound)
+        ));
+        assert!(matches!(
+            update_task(&mut conn, &task.id, &input),
+            Err(ServiceError::TaskNotFound)
+        ));
+    }
+
+    #[test]
+    fn un_calendario_con_tareas_no_se_elimina() {
+        let mut conn = onboarded();
+        let work = create_calendar(&mut conn, "Trabajo", "#0ea5e9").expect("calendario");
+        let task = create_task(&mut conn, &task_input(&work.id)).expect("tarea");
+
+        assert!(matches!(
+            delete_calendar(&mut conn, &work.id),
+            Err(ServiceError::CalendarHasEvents)
+        ));
+
+        delete_task(&mut conn, &task.id).expect("borrar tarea");
+        delete_calendar(&mut conn, &work.id).expect("borrar calendario");
+    }
+
+    #[test]
+    fn busqueda_encuentra_eventos_y_tareas_sin_acentos() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let mut input = event_input(&calendar.id);
+        input.title = "Reunión anual".into();
+        input.description = "Sala de juntas".into();
+        create_event(&mut conn, &input).expect("evento");
+
+        let mut task = task_input(&calendar.id);
+        task.title = "Pagar luz".into();
+        create_task(&mut conn, &task).expect("tarea");
+
+        let results =
+            search(&conn, "reunion", None, None, None, "America/Mexico_City").expect("buscar");
+        assert_eq!(results.events.len(), 1);
+        assert_eq!(results.events[0].title, "Reunión anual");
+        assert!(results.tasks.is_empty());
+
+        let results =
+            search(&conn, "REUNIÓN", None, None, None, "America/Mexico_City").expect("mayúsculas");
+        assert_eq!(results.events.len(), 1);
+
+        let results =
+            search(&conn, "juntas", None, None, None, "America/Mexico_City").expect("cuerpo");
+        assert_eq!(results.events.len(), 1);
+
+        let results = search(&conn, "luz", None, None, None, "America/Mexico_City").expect("tarea");
+        assert_eq!(results.tasks.len(), 1);
+        assert_eq!(results.tasks[0].title, "Pagar luz");
+
+        // La sintaxis de FTS5 escrita por el usuario no se ejecuta.
+        let results =
+            search(&conn, "\"OR - *", None, None, None, "America/Mexico_City").expect("símbolos");
+        assert!(results.events.is_empty());
+        assert!(results.tasks.is_empty());
+    }
+
+    #[test]
+    fn busqueda_respeta_calendario_y_fechas() {
+        let mut conn = onboarded();
+        let personal = default_calendar(&conn);
+        let work = create_calendar(&mut conn, "Trabajo", "#0ea5e9").expect("calendario");
+
+        let mut alpha = event_input(&personal.id);
+        alpha.title = "Alfa".into();
+        alpha.start = "2026-12-14T10:00".into();
+        alpha.end = "2026-12-14T11:00".into();
+        create_event(&mut conn, &alpha).expect("alfa");
+
+        let mut beta = event_input(&work.id);
+        beta.title = "Beta".into();
+        beta.start = "2026-12-14T12:00".into();
+        beta.end = "2026-12-14T13:00".into();
+        create_event(&mut conn, &beta).expect("beta");
+
+        let mut gamma = task_input(&work.id);
+        gamma.title = "Gamma".into();
+        gamma.due_local = Some("2026-12-20".into());
+        create_task(&mut conn, &gamma).expect("gamma");
+
+        let mut delta = task_input(&personal.id);
+        delta.title = "Delta".into();
+        delta.due_local = None;
+        create_task(&mut conn, &delta).expect("delta");
+
+        let results = search(
+            &conn,
+            "",
+            Some(&personal.id),
+            None,
+            None,
+            "America/Mexico_City",
+        )
+        .expect("calendario");
+        assert_eq!(results.events.len(), 1);
+        assert_eq!(results.tasks.len(), 1);
+        assert_eq!(results.tasks[0].title, "Delta");
+
+        let results = search(
+            &conn,
+            "",
+            Some(&work.id),
+            Some("2026-12-19"),
+            Some("2026-12-21"),
+            "America/Mexico_City",
+        )
+        .expect("rango de tareas");
+        assert!(results.events.is_empty());
+        assert_eq!(results.tasks.len(), 1);
+        assert_eq!(results.tasks[0].title, "Gamma");
+
+        let results = search(
+            &conn,
+            "alfa",
+            None,
+            Some("2026-12-14"),
+            Some("2026-12-14"),
+            "America/Mexico_City",
+        )
+        .expect("día del evento");
+        assert_eq!(results.events.len(), 1);
+        assert_eq!(results.events[0].title, "Alfa");
+
+        let results = search(
+            &conn,
+            "alfa",
+            None,
+            Some("2026-12-15"),
+            Some("2026-12-16"),
+            "America/Mexico_City",
+        )
+        .expect("otro día");
+        assert!(results.events.is_empty());
+
+        let results = search(
+            &conn,
+            "delta",
+            None,
+            Some("2026-12-01"),
+            Some("2027-01-01"),
+            "America/Mexico_City",
+        )
+        .expect("tarea sin vencimiento");
+        assert!(results.tasks.is_empty());
+
+        assert!(matches!(
+            search(
+                &conn,
+                "alfa",
+                None,
+                Some("2026-12-14"),
+                None,
+                "America/Mexico_City"
+            ),
+            Err(ServiceError::InvalidSearchDate)
+        ));
+        assert!(matches!(
+            search(
+                &conn,
+                "alfa",
+                None,
+                Some("2026-12-20"),
+                Some("2026-12-14"),
+                "America/Mexico_City"
+            ),
+            Err(ServiceError::InvalidSearchDate)
+        ));
+    }
+
+    #[test]
+    fn el_indice_no_devuelve_resultados_obsoletos() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+
+        let mut input = event_input(&calendar.id);
+        input.title = "Café de oficina".into();
+        let event = create_event(&mut conn, &input).expect("evento");
+        assert_eq!(
+            search(&conn, "cafe", None, None, None, "America/Mexico_City")
+                .expect("café")
+                .events
+                .len(),
+            1
+        );
+
+        input.title = "Té verde".into();
+        update_event(&mut conn, &event.id, &input).expect("editar");
+        assert!(
+            search(&conn, "cafe", None, None, None, "America/Mexico_City")
+                .expect("café")
+                .events
+                .is_empty()
+        );
+        assert_eq!(
+            search(&conn, "te", None, None, None, "America/Mexico_City")
+                .expect("té")
+                .events
+                .len(),
+            1
+        );
+
+        delete_event(&mut conn, &event.id).expect("borrar evento");
+        assert!(
+            search(&conn, "te", None, None, None, "America/Mexico_City")
+                .expect("té")
+                .events
+                .is_empty()
+        );
+
+        let mut task = task_input(&calendar.id);
+        task.title = "Comprar café".into();
+        let task = create_task(&mut conn, &task).expect("tarea");
+        assert_eq!(
+            search(&conn, "cafe", None, None, None, "America/Mexico_City")
+                .expect("café")
+                .tasks
+                .len(),
+            1
+        );
+
+        let mut updated = task_input(&calendar.id);
+        updated.title = "Comprar té".into();
+        update_task(&mut conn, &task.id, &updated).expect("editar tarea");
+        assert!(
+            search(&conn, "cafe", None, None, None, "America/Mexico_City")
+                .expect("café")
+                .tasks
+                .is_empty()
+        );
+        assert_eq!(
+            search(&conn, "te", None, None, None, "America/Mexico_City")
+                .expect("té")
+                .tasks
+                .len(),
+            1
+        );
+
+        delete_task(&mut conn, &task.id).expect("borrar tarea");
+        assert!(
+            search(&conn, "te", None, None, None, "America/Mexico_City")
+                .expect("té")
+                .tasks
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn busqueda_de_una_serie_devuelve_la_ocurrencia_del_rango() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let mut input = recurring_input(
+            &calendar.id,
+            "2026-12-14T09:00",
+            "2026-12-14T10:00",
+            "FREQ=DAILY;COUNT=3",
+        );
+        input.title = "Serie buscable".into();
+        create_event(&mut conn, &input).expect("serie");
+
+        let results =
+            search(&conn, "serie", None, None, None, "America/Mexico_City").expect("maestra");
+        assert_eq!(results.events.len(), 1);
+        assert!(results.events[0].recurring);
+        assert!(results.events[0].occurrence_id.is_empty());
+
+        let results = search(
+            &conn,
+            "serie",
+            None,
+            Some("2026-12-15"),
+            Some("2026-12-15"),
+            "America/Mexico_City",
+        )
+        .expect("ocurrencia");
+        assert_eq!(results.events.len(), 1);
+        assert_eq!(
+            results.events[0].occurrence_id,
+            "2026-12-15T09:00:00".to_string()
+        );
+
+        let results = search(
+            &conn,
+            "serie",
+            None,
+            Some("2026-12-20"),
+            Some("2026-12-21"),
+            "America/Mexico_City",
+        )
+        .expect("fuera del rango");
+        assert!(results.events.is_empty());
+    }
+
+    #[test]
+    fn busqueda_con_diez_mil_entidades_es_rapida() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+
+        {
+            let tx = conn.transaction().expect("transacción");
+            for index in 0..5_000 {
+                tx.execute(
+                    "INSERT INTO events
+                        (id, user_id, calendar_id, title, description, start_utc, end_utc,
+                         start_local, end_local, timezone, all_day, status, created_at, updated_at)
+                     VALUES (?1, (SELECT id FROM users LIMIT 1), ?2, ?3, '', ?4, ?5,
+                             ?4, ?5, 'UTC', 0, 'confirmed', '2026-01-01T00:00:00Z',
+                             '2026-01-01T00:00:00Z')",
+                    params![
+                        format!("evento-{index}"),
+                        calendar.id,
+                        format!("Evento índice {index}"),
+                        "2026-06-01T10:00:00Z",
+                        "2026-06-01T11:00:00Z"
+                    ],
+                )
+                .expect("evento");
+                tx.execute(
+                    "INSERT INTO tasks
+                        (id, user_id, calendar_id, title, description, status, priority,
+                         due_local, created_at, updated_at)
+                     VALUES (?1, (SELECT id FROM users LIMIT 1), ?2, ?3, '', 'pending', 0,
+                             '2026-12-20', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                    params![
+                        format!("tarea-{index}"),
+                        calendar.id,
+                        format!("Tarea índice {index}")
+                    ],
+                )
+                .expect("tarea");
+            }
+            tx.commit().expect("commit");
+        }
+
+        let started = std::time::Instant::now();
+        let results = search(
+            &conn,
+            "indice 4999",
+            None,
+            None,
+            None,
+            "America/Mexico_City",
+        )
+        .expect("búsqueda");
+        let elapsed = started.elapsed();
+        println!("búsqueda con 10 000 entidades: {elapsed:?}");
+
+        assert_eq!(results.events.len(), 1);
+        assert_eq!(results.tasks.len(), 1);
+        let threshold = if cfg!(debug_assertions) { 200 } else { 50 };
+        assert!(
+            elapsed.as_millis() < threshold,
+            "la búsqueda debe tardar menos de {threshold} ms, tardó {elapsed:?}"
+        );
     }
 }

@@ -20,6 +20,12 @@ export const commands = {
 	updateEventOccurrence: (id: string, occurrenceId: string, input: EventInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Event_Serialize>("update_event_occurrence", { id, occurrenceId, input }, options),
 	deleteEventOccurrence: (id: string, occurrenceId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_event_occurrence", { id, occurrenceId }, options),
 	deleteEvent: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_event", { id }, options),
+	listTasks: (options?: InvokeOptions) => __TAURI_INVOKE<Task_Serialize[]>("list_tasks", undefined, options),
+	createTask: (input: TaskInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Task_Serialize>("create_task", { input }, options),
+	updateTask: (id: string, input: TaskInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Task_Serialize>("update_task", { id, input }, options),
+	setTaskStatus: (id: string, status: string, options?: InvokeOptions) => __TAURI_INVOKE<Task_Serialize>("set_task_status", { id, status }, options),
+	deleteTask: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_task", { id }, options),
+	search: (query: string, calendarId: string | null, start: string | null, end: string | null, timezone: string, options?: InvokeOptions) => __TAURI_INVOKE<SearchResults_Serialize>("search", { query, calendarId, start, end, timezone }, options),
 };
 
 /** Built-in Tauri events */
@@ -206,9 +212,83 @@ export type Event_Serialize = {
 	seriesStatus: string,
 };
 
+/**  Resultados agrupados de la búsqueda. */
+export type SearchResults = SearchResults_Serialize | SearchResults_Deserialize;
+
+/**  Resultados agrupados de la búsqueda. */
+export type SearchResults_Deserialize = {
+	events: Event_Deserialize[],
+	tasks: Task_Deserialize[],
+};
+
+/**  Resultados agrupados de la búsqueda. */
+export type SearchResults_Serialize = {
+	events: Event_Serialize[],
+	tasks: Task_Serialize[],
+};
+
 export type Settings = {
 	timezone: string,
 	weekStart: number,
+};
+
+export type Task = Task_Serialize | Task_Deserialize;
+
+/**
+ *  Entrada del editor de tareas.
+ * 
+ *  `due_local` es una fecha local `YYYY-MM-DD` o `None` si no vence.
+ */
+export type TaskInput = TaskInput_Serialize | TaskInput_Deserialize;
+
+/**
+ *  Entrada del editor de tareas.
+ * 
+ *  `due_local` es una fecha local `YYYY-MM-DD` o `None` si no vence.
+ */
+export type TaskInput_Deserialize = {
+	calendarId: string,
+	title: string,
+	description: string,
+	status: string,
+	priority: number,
+	dueLocal?: string | null,
+};
+
+/**
+ *  Entrada del editor de tareas.
+ * 
+ *  `due_local` es una fecha local `YYYY-MM-DD` o `None` si no vence.
+ */
+export type TaskInput_Serialize = {
+	calendarId: string,
+	title: string,
+	description: string,
+	status: string,
+	priority: number,
+	dueLocal: string | null,
+};
+
+export type Task_Deserialize = {
+	id: string,
+	calendarId: string,
+	title: string,
+	description: string,
+	status: string,
+	priority: number,
+	dueLocal?: string | null,
+	completedAt?: string | null,
+};
+
+export type Task_Serialize = {
+	id: string,
+	calendarId: string,
+	title: string,
+	description: string,
+	status: string,
+	priority: number,
+	dueLocal: string | null,
+	completedAt: string | null,
 };
 
 /* Tauri Specta runtime */

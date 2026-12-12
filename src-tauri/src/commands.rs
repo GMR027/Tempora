@@ -6,7 +6,9 @@ use rusqlite::Connection;
 use tauri::State;
 
 use crate::AppState;
-use crate::models::{Bootstrap, Calendar, Event, EventInput, Settings};
+use crate::models::{
+    Bootstrap, Calendar, Event, EventInput, SearchResults, Settings, Task, TaskInput,
+};
 use crate::service::{self, ServiceError};
 
 /// Información básica del núcleo, usada por la pantalla de diagnóstico.
@@ -52,9 +54,17 @@ impl From<ServiceError> for ApiError {
             | ServiceError::InvalidEventStatus
             | ServiceError::InvalidEventUrl
             | ServiceError::InvalidRecurrence(_)
-            | ServiceError::InvalidOccurrence => "invalid_input",
+            | ServiceError::InvalidOccurrence
+            | ServiceError::InvalidTaskTitle
+            | ServiceError::TaskTitleTooLong
+            | ServiceError::InvalidTaskStatus
+            | ServiceError::InvalidTaskPriority
+            | ServiceError::InvalidTaskDue
+            | ServiceError::InvalidSearchDate => "invalid_input",
             ServiceError::NotOnboarded => "not_onboarded",
-            ServiceError::CalendarNotFound | ServiceError::EventNotFound => "not_found",
+            ServiceError::CalendarNotFound
+            | ServiceError::EventNotFound
+            | ServiceError::TaskNotFound => "not_found",
             ServiceError::LastCalendar
             | ServiceError::CalendarHasEvents
             | ServiceError::TooManyCalendars
@@ -237,6 +247,60 @@ pub fn delete_event(state: State<'_, AppState>, id: String) -> Result<(), ApiErr
     with_db(state, |conn| service::delete_event(conn, &id))
 }
 
+#[tauri::command]
+pub fn list_tasks(state: State<'_, AppState>) -> Result<Vec<Task>, ApiError> {
+    with_db(state, |conn| service::list_tasks(conn))
+}
+
+#[tauri::command]
+pub fn create_task(state: State<'_, AppState>, input: TaskInput) -> Result<Task, ApiError> {
+    with_db(state, |conn| service::create_task(conn, &input))
+}
+
+#[tauri::command]
+pub fn update_task(
+    state: State<'_, AppState>,
+    id: String,
+    input: TaskInput,
+) -> Result<Task, ApiError> {
+    with_db(state, |conn| service::update_task(conn, &id, &input))
+}
+
+#[tauri::command]
+pub fn set_task_status(
+    state: State<'_, AppState>,
+    id: String,
+    status: String,
+) -> Result<Task, ApiError> {
+    with_db(state, |conn| service::set_task_status(conn, &id, &status))
+}
+
+#[tauri::command]
+pub fn delete_task(state: State<'_, AppState>, id: String) -> Result<(), ApiError> {
+    with_db(state, |conn| service::delete_task(conn, &id))
+}
+
+#[tauri::command]
+pub fn search(
+    state: State<'_, AppState>,
+    query: String,
+    calendar_id: Option<String>,
+    start: Option<String>,
+    end: Option<String>,
+    timezone: String,
+) -> Result<SearchResults, ApiError> {
+    with_db(state, |conn| {
+        service::search(
+            conn,
+            &query,
+            calendar_id.as_deref(),
+            start.as_deref(),
+            end.as_deref(),
+            &timezone,
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
@@ -251,7 +315,7 @@ mod tests {
     use tauri::webview::InvokeRequest;
 
     use super::*;
-    use crate::models::{Bootstrap, Calendar, Event};
+    use crate::models::{Bootstrap, Calendar, Event, SearchResults, Task};
 
     fn test_state() -> AppState {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -293,6 +357,12 @@ mod tests {
                 update_event_occurrence,
                 delete_event_occurrence,
                 delete_event,
+                list_tasks,
+                create_task,
+                update_task,
+                set_task_status,
+                delete_task,
+                search,
             ])
             .build(mock_context(noop_assets()))
             .expect("construir app de prueba")
@@ -375,7 +445,7 @@ mod tests {
 
         let info: AppInfo = call(&webview, "app_info", json!({})).expect("app_info");
         assert!(info.db_ready);
-        assert_eq!(info.schema_version, 4);
+        assert_eq!(info.schema_version, 5);
     }
 
     #[test]
@@ -533,6 +603,118 @@ mod tests {
                 .iter()
                 .any(|event| event.title == "Instancia editada")
         );
+    }
+
+    #[test]
+    fn comandos_de_tareas_y_busqueda_funcionan_por_ipc() {
+        let app = build_app(test_state());
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("crear webview");
+
+        let state: Bootstrap = call(
+            &webview,
+            "complete_onboarding",
+            json!({ "timezone": "America/Mexico_City", "weekStart": 1 }),
+        )
+        .expect("onboarding");
+        let calendar_id = state.calendars[0].id.clone();
+
+        let task: Task = call(
+            &webview,
+            "create_task",
+            json!({
+                "input": {
+                    "calendarId": calendar_id,
+                    "title": "Pagar renta",
+                    "description": "Casa",
+                    "status": "pending",
+                    "priority": 2,
+                    "dueLocal": "2026-12-20"
+                }
+            }),
+        )
+        .expect("crear tarea");
+        assert_eq!(task.title, "Pagar renta");
+        assert_eq!(task.due_local.as_deref(), Some("2026-12-20"));
+
+        let tasks: Vec<Task> = call(&webview, "list_tasks", json!({})).expect("listar tareas");
+        assert_eq!(tasks.len(), 1);
+
+        let completed: Task = call(
+            &webview,
+            "set_task_status",
+            json!({ "id": task.id, "status": "completed" }),
+        )
+        .expect("completar tarea");
+        assert_eq!(completed.status, "completed");
+        assert!(completed.completed_at.is_some());
+
+        let results: SearchResults = call(
+            &webview,
+            "search",
+            json!({
+                "query": "renta",
+                "calendarId": null,
+                "start": null,
+                "end": null,
+                "timezone": "America/Mexico_City"
+            }),
+        )
+        .expect("buscar tarea");
+        assert_eq!(results.tasks.len(), 1);
+        assert_eq!(results.tasks[0].id, task.id);
+
+        let event: Event = call(
+            &webview,
+            "create_event",
+            json!({
+                "input": {
+                    "calendarId": calendar_id,
+                    "title": "Café con Ana",
+                    "description": "Terraza",
+                    "location": "",
+                    "url": "",
+                    "start": "2026-12-15T10:00",
+                    "end": "2026-12-15T11:00",
+                    "allDay": false,
+                    "timezone": "America/Mexico_City",
+                    "status": "confirmed"
+                }
+            }),
+        )
+        .expect("crear evento");
+
+        let results: SearchResults = call(
+            &webview,
+            "search",
+            json!({
+                "query": "cafe",
+                "calendarId": null,
+                "start": null,
+                "end": null,
+                "timezone": "America/Mexico_City"
+            }),
+        )
+        .expect("buscar sin acento");
+        assert_eq!(results.events.len(), 1);
+        assert_eq!(results.events[0].id, event.id);
+
+        let _: Value =
+            call(&webview, "delete_task", json!({ "id": task.id })).expect("borrar tarea");
+        let results: SearchResults = call(
+            &webview,
+            "search",
+            json!({
+                "query": "renta",
+                "calendarId": null,
+                "start": null,
+                "end": null,
+                "timezone": "America/Mexico_City"
+            }),
+        )
+        .expect("buscar tras borrar");
+        assert!(results.tasks.is_empty());
     }
 
     #[test]

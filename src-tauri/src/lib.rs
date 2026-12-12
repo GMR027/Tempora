@@ -33,6 +33,12 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::update_event_occurrence,
         commands::delete_event_occurrence,
         commands::delete_event,
+        commands::list_tasks,
+        commands::create_task,
+        commands::update_task,
+        commands::set_task_status,
+        commands::delete_task,
+        commands::search,
     ])
 }
 

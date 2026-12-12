@@ -8,13 +8,14 @@ use std::path::Path;
 use rusqlite::Connection;
 
 /// Última versión de esquema que conoce esta build.
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001_init.sql")),
     (2, include_str!("../migrations/0002_calendars.sql")),
     (3, include_str!("../migrations/0003_events.sql")),
     (4, include_str!("../migrations/0004_recurrence.sql")),
+    (5, include_str!("../migrations/0005_tasks_search.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -162,7 +163,7 @@ mod tests {
             )
             .expect("leer schema_version");
         assert_eq!(value, SCHEMA_VERSION.to_string());
-        assert_eq!(value, "4");
+        assert_eq!(value, "5");
     }
 
     #[test]
@@ -178,6 +179,8 @@ mod tests {
             "event_exdates",
             "event_overrides",
             "settings",
+            "tasks",
+            "search_index",
         ] {
             let existe: i64 = conn
                 .query_row(
@@ -191,7 +194,7 @@ mod tests {
     }
 
     #[test]
-    fn migracion_v1_a_v4_conserva_la_base() {
+    fn migracion_v1_a_v5_conserva_la_base() {
         let mut conn = memory();
         apply_migrations(&mut conn, &MIGRATIONS[..1]).expect("migrar a v1");
 
@@ -200,13 +203,13 @@ mod tests {
             .expect("versión v1");
         assert_eq!(version, 1);
 
-        apply_migrations(&mut conn, MIGRATIONS).expect("migrar a v2");
+        apply_migrations(&mut conn, MIGRATIONS).expect("migrar a la última");
 
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("versión v2");
-        assert_eq!(version, 4);
-        for table in ["calendars", "events"] {
+        assert_eq!(version, 5);
+        for table in ["calendars", "events", "tasks"] {
             let exists: i64 = conn
                 .query_row(
                     "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
@@ -271,6 +274,74 @@ mod tests {
             })
             .expect("rrule");
         assert!(rrule.is_none());
+    }
+
+    #[test]
+    fn migracion_v4_a_v5_indexa_eventos_existentes() {
+        let mut conn = memory();
+        apply_migrations(&mut conn, &MIGRATIONS[..4]).expect("migrar a v4");
+        conn.execute(
+            "INSERT INTO users (id, display_name, created_at, updated_at)
+             VALUES ('u1', 'Local', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .expect("usuario");
+        conn.execute(
+            "INSERT INTO calendars
+                (id, user_id, name, color, visible, is_default, sort_order, created_at, updated_at)
+             VALUES ('c1', 'u1', 'Personal', '#4f46e5', 1, 1, 0,
+                     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .expect("calendario");
+        conn.execute(
+            "INSERT INTO events
+                (id, user_id, calendar_id, title, description, start_utc, end_utc,
+                 start_local, end_local, timezone, all_day, status, created_at, updated_at)
+             VALUES ('e1', 'u1', 'c1', 'Café existente', 'Sala de juntas',
+                     '2026-12-14T16:00:00Z', '2026-12-14T17:00:00Z',
+                     '2026-12-14T10:00:00', '2026-12-14T11:00:00',
+                     'America/Mexico_City', 0, 'confirmed',
+                     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .expect("evento");
+
+        apply_migrations(&mut conn, MIGRATIONS).expect("migrar a v5");
+
+        let tasks: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'tasks'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("tabla tasks");
+        assert_eq!(tasks, 1);
+
+        let matches: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM search_index
+                 WHERE search_index MATCH 'cafe' AND kind = 'event'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("buscar evento indexado");
+        assert_eq!(matches, 1);
+
+        conn.execute(
+            "UPDATE events SET deleted_at = '2026-01-02T00:00:00Z' WHERE id = 'e1'",
+            [],
+        )
+        .expect("borrado lógico");
+        let matches: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM search_index
+                 WHERE search_index MATCH 'cafe' AND kind = 'event'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("buscar tras borrar");
+        assert_eq!(matches, 0);
     }
 
     #[test]
@@ -376,7 +447,7 @@ mod tests {
             error,
             DbError::DatabaseNewer {
                 found: 99,
-                supported: 4
+                supported: 5
             }
         ));
 
@@ -414,7 +485,7 @@ mod tests {
             error,
             DbError::DatabaseNewer {
                 found: 99,
-                supported: 4
+                supported: 5
             }
         ));
     }

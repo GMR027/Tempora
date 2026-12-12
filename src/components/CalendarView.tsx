@@ -29,7 +29,9 @@ export type ViewEvent = {
   allDay: boolean;
   backgroundColor: string;
   borderColor: string;
-  extendedProps: { timeZone: string };
+  classNames?: string[];
+  editable?: boolean;
+  extendedProps: { timeZone: string; kind?: "event" | "task" };
 };
 
 type Props = {

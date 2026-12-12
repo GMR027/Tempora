@@ -8,12 +8,17 @@ import {
   type Calendar,
   type EventInput_Deserialize as EventInput,
   type Event_Serialize as Event,
+  type Task_Serialize as Task,
+  type TaskInput_Deserialize as TaskInput,
 } from "../bindings";
 import { bootstrapQueryKey, errorMessage, WEEK_START_OPTIONS } from "../lib/app";
 import { defaultEventTimes } from "../lib/dates";
 import CalendarForm from "./CalendarForm";
 import type { ViewEvent } from "./CalendarView";
 import EventEditor from "./EventEditor";
+import SearchBar from "./SearchBar";
+import TaskEditor from "./TaskEditor";
+import TaskPanel from "./TaskPanel";
 
 // FullCalendar y sus plugins se cargan en un chunk aparte (ADR 0005).
 const CalendarView = lazy(() => import("./CalendarView"));
@@ -23,6 +28,7 @@ type EditorState =
   | { mode: "create"; start: string; end: string; allDay: boolean }
   | { mode: "edit"; event: Event }
   | null;
+type TaskEditorState = { mode: "create" } | { mode: "edit"; task: Task } | null;
 
 function eventToInput(
   event: Event,
@@ -47,18 +53,33 @@ function viewEventId(event: Event): string {
   return event.recurring ? `${event.id}::${event.occurrenceId}` : event.id;
 }
 
+function nextDate(date: string): string {
+  const value = new Date(`${date}T00:00:00Z`);
+  value.setUTCDate(value.getUTCDate() + 1);
+  return value.toISOString().slice(0, 10);
+}
+
 export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
   const queryClient = useQueryClient();
   const calendarRef = useRef<FullCalendarRef | null>(null);
   const newCalendarButtonRef = useRef<HTMLButtonElement>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const [mode, setMode] = useState<Mode>(null);
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
   const [editor, setEditor] = useState<EditorState>(null);
+  const [taskEditor, setTaskEditor] = useState<TaskEditorState>(null);
   const [range, setRange] = useState<{ startUtc: string; endUtc: string } | null>(null);
 
   const invalidateCalendars = () => queryClient.invalidateQueries({ queryKey: bootstrapQueryKey });
-  const invalidateEvents = () => queryClient.invalidateQueries({ queryKey: ["events"] });
+  const invalidateEvents = () => {
+    queryClient.invalidateQueries({ queryKey: ["events"] });
+    queryClient.invalidateQueries({ queryKey: ["search"] });
+  };
+  const invalidateTasks = () => {
+    queryClient.invalidateQueries({ queryKey: ["tasks"] });
+    queryClient.invalidateQueries({ queryKey: ["search"] });
+  };
 
   const eventsQuery = useQuery({
     queryKey: ["events", range?.startUtc, range?.endUtc, bootstrap.settings.timezone],
@@ -69,6 +90,11 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
       return commands.listEvents(range.startUtc, range.endUtc, bootstrap.settings.timezone);
     },
     enabled: Boolean(range),
+  });
+
+  const tasksQuery = useQuery({
+    queryKey: ["tasks"],
+    queryFn: () => commands.listTasks(),
   });
 
   const create = useMutation({
@@ -155,6 +181,27 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
     onSuccess: invalidateEvents,
   });
 
+  const createTask = useMutation({
+    mutationFn: (input: TaskInput) => commands.createTask(input),
+    onSuccess: invalidateTasks,
+  });
+
+  const updateTask = useMutation({
+    mutationFn: ({ id, input }: { id: string; input: TaskInput }) => commands.updateTask(id, input),
+    onSuccess: invalidateTasks,
+  });
+
+  const toggleTask = useMutation({
+    mutationFn: ({ id, status }: { id: string; status: string }) =>
+      commands.setTaskStatus(id, status),
+    onSuccess: invalidateTasks,
+  });
+
+  const removeTask = useMutation({
+    mutationFn: (id: string) => commands.deleteTask(id),
+    onSuccess: invalidateTasks,
+  });
+
   const operationError = remove.error ?? visibility.error;
 
   function focusNewCalendarButton() {
@@ -191,9 +238,50 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
   }
 
   function openEditorForEvent(id: string) {
+    if (id.startsWith("task::")) {
+      const task = (tasksQuery.data ?? []).find((candidate) => candidate.id === id.slice(6));
+      if (task) {
+        openTaskEditor(task);
+      }
+      return;
+    }
+
     const event = (eventsQuery.data ?? []).find((candidate) => viewEventId(candidate) === id);
     if (event) {
       setEditor({ mode: "edit", event });
+    }
+  }
+
+  function openCreateTask() {
+    createTask.reset();
+    updateTask.reset();
+    setTaskEditor({ mode: "create" });
+  }
+
+  function openTaskEditor(task: Task) {
+    createTask.reset();
+    updateTask.reset();
+    setTaskEditor({ mode: "edit", task });
+  }
+
+  function handleTaskToggle(task: Task) {
+    toggleTask.mutate({
+      id: task.id,
+      status: task.status === "completed" ? "pending" : "completed",
+    });
+  }
+
+  async function saveTask(input: TaskInput) {
+    if (taskEditor?.mode === "edit") {
+      await updateTask.mutateAsync({ id: taskEditor.task.id, input });
+    } else {
+      await createTask.mutateAsync(input);
+    }
+  }
+
+  async function deleteCurrentTask() {
+    if (taskEditor?.mode === "edit") {
+      await removeTask.mutateAsync(taskEditor.task.id);
     }
   }
 
@@ -219,7 +307,7 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
 
   async function saveEvent(input: EventInput, scope: "this" | "all") {
     if (editor?.mode === "edit") {
-      if (editor.event.recurring && scope === "this") {
+      if (editor.event.recurring && editor.event.occurrenceId && scope === "this") {
         await updateOccurrence.mutateAsync({
           id: editor.event.id,
           occurrenceId: editor.event.occurrenceId,
@@ -235,7 +323,7 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
 
   async function deleteCurrentEvent(scope: "this" | "all") {
     if (editor?.mode === "edit") {
-      if (editor.event.recurring && scope === "this") {
+      if (editor.event.recurring && editor.event.occurrenceId && scope === "this") {
         await removeOccurrence.mutateAsync({
           id: editor.event.id,
           occurrenceId: editor.event.occurrenceId,
@@ -248,10 +336,17 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+        return;
+      }
+
       const target = event.target as HTMLElement | null;
       if (
         target?.closest("input, textarea, select, [contenteditable='true']") ||
         editor ||
+        taskEditor ||
         event.ctrlKey ||
         event.metaKey ||
         event.altKey
@@ -270,10 +365,10 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editor, openCreateEventNow]);
+  }, [editor, taskEditor, openCreateEventNow]);
 
   const calendarsById = new Map(bootstrap.calendars.map((calendar) => [calendar.id, calendar]));
-  const viewEvents: ViewEvent[] = (eventsQuery.data ?? [])
+  const eventViewEvents: ViewEvent[] = (eventsQuery.data ?? [])
     .filter((event) => calendarsById.get(event.calendarId)?.visible)
     .map((event) => {
       const color = calendarsById.get(event.calendarId)?.color ?? "#4f46e5";
@@ -285,9 +380,32 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
         allDay: event.allDay,
         backgroundColor: color,
         borderColor: color,
-        extendedProps: { timeZone: event.timezone },
+        extendedProps: { timeZone: event.timezone, kind: "event" as const },
       };
     });
+  const taskViewEvents: ViewEvent[] = (tasksQuery.data ?? [])
+    .filter(
+      (task) =>
+        task.status === "pending" &&
+        task.dueLocal !== null &&
+        calendarsById.get(task.calendarId)?.visible,
+    )
+    .map((task) => {
+      const color = calendarsById.get(task.calendarId)?.color ?? "#4f46e5";
+      return {
+        id: `task::${task.id}`,
+        title: `☐ ${task.title}`,
+        start: task.dueLocal as string,
+        end: nextDate(task.dueLocal as string),
+        allDay: true,
+        backgroundColor: color,
+        borderColor: color,
+        classNames: ["tempora-task"],
+        editable: false,
+        extendedProps: { timeZone: bootstrap.settings.timezone, kind: "task" as const },
+      };
+    });
+  const viewEvents = [...eventViewEvents, ...taskViewEvents];
 
   const visibleCalendars = bootstrap.calendars.filter((calendar) => calendar.visible);
   const editorDefaults =
@@ -300,7 +418,9 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
       <header className="flex items-baseline justify-between border-b border-neutral-800 px-6 py-4">
         <div>
           <h1 className="text-xl font-semibold">Tempora</h1>
-          <p className="text-xs tracking-widest text-neutral-500 uppercase">F3 · Recurrencia</p>
+          <p className="text-xs tracking-widest text-neutral-500 uppercase">
+            F4 · Tareas y búsqueda
+          </p>
         </div>
         <div className="flex items-center gap-3">
           <p className="hidden text-xs text-neutral-500 sm:block">
@@ -308,6 +428,13 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
             {WEEK_START_OPTIONS.find((option) => option.value === bootstrap.settings.weekStart)
               ?.label ?? "Lunes"}
           </p>
+          <SearchBar
+            calendars={bootstrap.calendars}
+            inputRef={searchInputRef}
+            onOpenEvent={(event) => setEditor({ mode: "edit", event })}
+            onOpenTask={openTaskEditor}
+            timezone={bootstrap.settings.timezone}
+          />
           <button
             className="rounded bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white"
             onClick={openCreateEventNow}
@@ -450,8 +577,27 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
           </p>
 
           <p className="text-xs text-neutral-600">
-            Atajos: <kbd>N</kbd> nuevo evento, <kbd>T</kbd> hoy.
+            Atajos: <kbd>N</kbd> nuevo evento, <kbd>T</kbd> hoy, <kbd>Ctrl</kbd>+<kbd>K</kbd>{" "}
+            buscar.
           </p>
+
+          <TaskPanel
+            calendars={bootstrap.calendars}
+            error={tasksQuery.isError ? errorMessage(tasksQuery.error) : null}
+            loading={tasksQuery.isPending}
+            onCreate={openCreateTask}
+            onEdit={openTaskEditor}
+            onRetry={() => tasksQuery.refetch()}
+            onToggle={handleTaskToggle}
+            tasks={tasksQuery.data ?? []}
+            timezone={bootstrap.settings.timezone}
+          />
+
+          {toggleTask.error ? (
+            <p className="text-xs text-red-400" role="alert">
+              No se pudo actualizar la tarea: {errorMessage(toggleTask.error)}
+            </p>
+          ) : null}
         </aside>
 
         <main className="flex min-w-0 flex-1 flex-col gap-2 overflow-hidden p-4">
@@ -503,6 +649,18 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
           onClose={() => setEditor(null)}
           onDelete={editor.mode === "edit" ? deleteCurrentEvent : undefined}
           onSave={saveEvent}
+        />
+      ) : null}
+
+      {taskEditor ? (
+        <TaskEditor
+          calendars={bootstrap.calendars}
+          defaultCalendarId={visibleCalendars[0]?.id ?? bootstrap.calendars[0]?.id ?? ""}
+          mode={taskEditor.mode}
+          onClose={() => setTaskEditor(null)}
+          onDelete={taskEditor.mode === "edit" ? deleteCurrentTask : undefined}
+          onSave={saveTask}
+          task={taskEditor.mode === "edit" ? taskEditor.task : undefined}
         />
       ) : null}
     </div>

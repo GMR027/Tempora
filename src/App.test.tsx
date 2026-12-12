@@ -4,7 +4,12 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import App from "./App";
-import type { Bootstrap, Calendar, Event_Serialize as CalendarEvent } from "./bindings";
+import type {
+  Bootstrap,
+  Calendar,
+  Event_Serialize as CalendarEvent,
+  Task_Serialize as Task,
+} from "./bindings";
 
 const api = vi.hoisted(() => ({
   bootstrap: vi.fn(),
@@ -20,6 +25,12 @@ const api = vi.hoisted(() => ({
   updateEventOccurrence: vi.fn(),
   deleteEventOccurrence: vi.fn(),
   deleteEvent: vi.fn(),
+  listTasks: vi.fn(),
+  createTask: vi.fn(),
+  updateTask: vi.fn(),
+  setTaskStatus: vi.fn(),
+  deleteTask: vi.fn(),
+  search: vi.fn(),
 }));
 
 vi.mock("./bindings", () => ({ commands: api }));
@@ -148,6 +159,17 @@ const meeting: CalendarEvent = {
   seriesStatus: "confirmed",
 };
 
+const task: Task = {
+  id: "t-renta",
+  calendarId: "c-personal",
+  title: "Pagar renta",
+  description: "Casa",
+  status: "pending",
+  priority: 2,
+  dueLocal: "2020-01-01",
+  completedAt: null,
+};
+
 function renderApp() {
   const client = new QueryClient({
     defaultOptions: {
@@ -184,6 +206,23 @@ describe("App F1", () => {
     api.deleteEvent.mockResolvedValue(null);
     api.updateEventOccurrence.mockResolvedValue(series);
     api.deleteEventOccurrence.mockResolvedValue(null);
+    api.listTasks.mockResolvedValue([]);
+    api.createTask.mockImplementation((input: { title: string }) =>
+      Promise.resolve({ ...task, title: input.title }),
+    );
+    api.updateTask.mockImplementation((id: string, input: { title: string }) =>
+      Promise.resolve({ ...task, id, title: input.title }),
+    );
+    api.setTaskStatus.mockImplementation((id: string, status: string) =>
+      Promise.resolve({
+        ...task,
+        id,
+        status,
+        completedAt: status === "completed" ? "2026-12-12T10:00:00Z" : null,
+      }),
+    );
+    api.deleteTask.mockResolvedValue(null);
+    api.search.mockResolvedValue({ events: [], tasks: [] });
   });
 
   it("muestra el estado de carga", () => {
@@ -478,6 +517,121 @@ describe("App F1", () => {
     await user.keyboard("n");
 
     expect(await screen.findByRole("dialog", { name: "Nuevo evento" })).toBeVisible();
+  });
+
+  it("muestra tareas pendientes en el panel y en el calendario", async () => {
+    api.listTasks.mockResolvedValue([task]);
+
+    renderApp();
+
+    expect(await screen.findByRole("button", { name: "Pagar renta" })).toBeVisible();
+    expect(screen.getByText("☐ Pagar renta")).toBeVisible();
+    expect(screen.getByText("Atrasada · 2020-01-01")).toBeVisible();
+  });
+
+  it("completa una tarea desde el panel", async () => {
+    api.listTasks.mockResolvedValue([task]);
+    const user = userEvent.setup();
+
+    renderApp();
+
+    await user.click(await screen.findByRole("checkbox", { name: "Completar Pagar renta" }));
+
+    await waitFor(() => {
+      expect(api.setTaskStatus).toHaveBeenCalledWith("t-renta", "completed");
+    });
+  });
+
+  it("crea una tarea desde el panel", async () => {
+    const user = userEvent.setup();
+
+    renderApp();
+
+    await user.click(await screen.findByRole("button", { name: "Nueva tarea" }));
+    expect(screen.getByRole("dialog", { name: "Nueva tarea" })).toBeVisible();
+    expect(screen.getByLabelText("Título")).toHaveFocus();
+    await user.type(screen.getByLabelText("Título"), "Pagar agua");
+    await user.selectOptions(screen.getByLabelText("Prioridad"), "3");
+    await user.click(screen.getByRole("button", { name: "Guardar tarea" }));
+
+    await waitFor(() => {
+      expect(api.createTask).toHaveBeenCalledWith(
+        expect.objectContaining({
+          calendarId: "c-personal",
+          title: "Pagar agua",
+          priority: 3,
+          status: "pending",
+          dueLocal: null,
+        }),
+      );
+    });
+  });
+
+  it("edita una tarea desde el panel", async () => {
+    api.listTasks.mockResolvedValue([task]);
+    const user = userEvent.setup();
+
+    renderApp();
+
+    await user.click(await screen.findByRole("button", { name: "Pagar renta" }));
+    expect(screen.getByRole("dialog", { name: "Editar tarea" })).toBeVisible();
+    const title = screen.getByLabelText("Título");
+    await user.clear(title);
+    await user.type(title, "Pagar luz");
+    await user.click(screen.getByRole("button", { name: "Guardar tarea" }));
+
+    await waitFor(() => {
+      expect(api.updateTask).toHaveBeenCalledWith(
+        "t-renta",
+        expect.objectContaining({ title: "Pagar luz" }),
+      );
+    });
+  });
+
+  it("busca sin acentos y abre el evento encontrado", async () => {
+    api.search.mockResolvedValue({ events: [meeting], tasks: [] });
+    const user = userEvent.setup();
+
+    renderApp();
+
+    await screen.findByRole("button", { name: "Nuevo evento" });
+    await user.type(screen.getByLabelText("Buscar"), "reunion");
+
+    await waitFor(
+      () => {
+        expect(api.search).toHaveBeenCalledWith("reunion", null, null, null, "America/Mexico_City");
+      },
+      { timeout: 3000 },
+    );
+
+    await user.click(await screen.findByRole("button", { name: /Reunión/ }));
+    expect(await screen.findByRole("dialog", { name: "Editar evento" })).toBeVisible();
+  });
+
+  it("abre una tarea desde los resultados de búsqueda", async () => {
+    api.search.mockResolvedValue({ events: [], tasks: [task] });
+    const user = userEvent.setup();
+
+    renderApp();
+
+    await screen.findByRole("button", { name: "Nuevo evento" });
+    await user.type(screen.getByLabelText("Buscar"), "renta");
+
+    const result = await screen.findByRole("button", { name: /Pagar renta/ });
+    await user.click(result);
+
+    expect(await screen.findByRole("dialog", { name: "Editar tarea" })).toBeVisible();
+  });
+
+  it("enfoca la búsqueda con Ctrl+K", async () => {
+    const user = userEvent.setup();
+
+    renderApp();
+
+    await screen.findByRole("button", { name: "Nuevo evento" });
+    await user.keyboard("{Control>}k{/Control}");
+
+    expect(screen.getByLabelText("Buscar")).toHaveFocus();
   });
 
   it("pide confirmación antes de eliminar y muestra el error del último calendario", async () => {

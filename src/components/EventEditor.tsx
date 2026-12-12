@@ -92,7 +92,7 @@ export default function EventEditor({
   const [status, setStatus] = useState(event?.status ?? "confirmed");
   const [recurrence, setRecurrence] = useState(() => presetFromRrule(event?.rrule));
   const [scope, setScope] = useState<"this" | "all">(
-    event?.recurring && mode === "edit" ? "this" : "all",
+    event?.recurring && event.occurrenceId && mode === "edit" ? "this" : "all",
   );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -288,7 +288,7 @@ export default function EventEditor({
             </select>
           </label>
 
-          {event?.recurring && mode === "edit" ? (
+          {event?.recurring && event.occurrenceId && mode === "edit" ? (
             <fieldset className="text-sm">
               <legend className="mb-1 text-neutral-300">Aplicar cambios a</legend>
               <label className="mr-4 inline-flex items-center gap-2">

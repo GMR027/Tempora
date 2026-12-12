@@ -84,3 +84,39 @@ pub struct Event {
     pub series_url: String,
     pub series_status: String,
 }
+
+/// Entrada del editor de tareas.
+///
+/// `due_local` es una fecha local `YYYY-MM-DD` o `None` si no vence.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskInput {
+    pub calendar_id: String,
+    pub title: String,
+    pub description: String,
+    pub status: String,
+    pub priority: i32,
+    #[serde(default)]
+    pub due_local: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Task {
+    pub id: String,
+    pub calendar_id: String,
+    pub title: String,
+    pub description: String,
+    pub status: String,
+    pub priority: i32,
+    pub due_local: Option<String>,
+    pub completed_at: Option<String>,
+}
+
+/// Resultados agrupados de la búsqueda.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchResults {
+    pub events: Vec<Event>,
+    pub tasks: Vec<Task>,
+}

@@ -38,6 +38,17 @@ type EventRow = {
   seriesStatus: string;
 };
 
+type TaskRow = {
+  id: string;
+  calendarId: string;
+  title: string;
+  description: string;
+  status: string;
+  priority: number;
+  dueLocal: string | null;
+  completedAt: string | null;
+};
+
 /**
  * Simula el contrato IPC de Tauri en el navegador. Así la prueba E2E ejercita
  * la UI real (FullCalendar, editor, Query) sin depender de la app nativa.
@@ -49,6 +60,7 @@ function installTauriMock() {
     weekStart: 1,
     calendars: [] as Calendar[],
     events: [] as EventRow[],
+    tasks: [] as TaskRow[],
     sequence: 1,
   };
 
@@ -63,6 +75,12 @@ function installTauriMock() {
   const pad = (value: number) => String(value).padStart(2, "0");
   const localDateTime = (date: Date) =>
     `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  const normalizeText = (value: string) =>
+    value
+      .normalize("NFD")
+      .replace(/\p{Diacritic}/gu, "")
+      .toLowerCase();
+  const datePart = (value: string) => value.slice(0, 10);
 
   (window as unknown as { __TAURI_INTERNALS__: { invoke: unknown } }).__TAURI_INTERNALS__ = {
     invoke: async (command: string, args: Record<string, unknown> = {}) => {
@@ -74,7 +92,7 @@ function installTauriMock() {
             name: "Tempora",
             version: "0.1.0",
             dbReady: true,
-            schemaVersion: 3,
+            schemaVersion: 5,
           };
         case "complete_onboarding":
           state.onboarded = true;
@@ -226,6 +244,92 @@ function installTauriMock() {
         case "delete_event":
           state.events = state.events.filter((item) => item.id !== args.id);
           return null;
+        case "list_tasks":
+          return [...state.tasks].sort((left, right) => {
+            const rank = (status: string) =>
+              status === "pending" ? 0 : status === "cancelled" ? 1 : 2;
+            return (
+              rank(left.status) - rank(right.status) ||
+              (left.dueLocal ?? "9999").localeCompare(right.dueLocal ?? "9999") ||
+              right.priority - left.priority
+            );
+          });
+        case "create_task": {
+          const input = args.input as {
+            calendarId: string;
+            title: string;
+            description: string;
+            status: string;
+            priority: number;
+            dueLocal?: string | null;
+          };
+          const task: TaskRow = {
+            id: nextId("task"),
+            calendarId: input.calendarId,
+            title: input.title,
+            description: input.description,
+            status: input.status,
+            priority: input.priority,
+            dueLocal: input.dueLocal ?? null,
+            completedAt: input.status === "completed" ? "2026-12-12T10:00:00Z" : null,
+          };
+          state.tasks.push(task);
+          return task;
+        }
+        case "update_task": {
+          const task = state.tasks.find((item) => item.id === args.id);
+          if (!task) throw { code: "not_found", message: "tarea no existe" };
+          const input = args.input as Partial<TaskRow>;
+          Object.assign(task, input, {
+            dueLocal: input.dueLocal ?? null,
+            completedAt:
+              input.status === "completed" ? (task.completedAt ?? "2026-12-12T10:00:00Z") : null,
+          });
+          return task;
+        }
+        case "set_task_status": {
+          const task = state.tasks.find((item) => item.id === args.id);
+          if (!task) throw { code: "not_found", message: "tarea no existe" };
+          task.status = String(args.status);
+          task.completedAt =
+            task.status === "completed" ? (task.completedAt ?? "2026-12-12T10:00:00Z") : null;
+          return task;
+        }
+        case "delete_task":
+          state.tasks = state.tasks.filter((item) => item.id !== args.id);
+          return null;
+        case "search": {
+          const query = String(args.query ?? "");
+          const calendarId = args.calendarId ? String(args.calendarId) : null;
+          const start = args.start ? String(args.start) : null;
+          const end = args.end ? String(args.end) : null;
+          const tokens = normalizeText(query)
+            .split(/[^a-z0-9]+/)
+            .filter(Boolean);
+          const matches = (text: string) => {
+            const normalized = normalizeText(text);
+            return tokens.every((token) => normalized.includes(token));
+          };
+          const events = state.events.filter((event) => {
+            if (calendarId && event.calendarId !== calendarId) return false;
+            if (!matches(`${event.title} ${event.description} ${event.location}`)) return false;
+            if (start && end) {
+              const eventStart = datePart(event.startLocal);
+              const eventEnd = datePart(event.endLocal);
+              if (!(eventStart <= end && eventEnd > start)) return false;
+            }
+            return true;
+          });
+          const tasks = state.tasks.filter((task) => {
+            if (calendarId && task.calendarId !== calendarId) return false;
+            if (!matches(`${task.title} ${task.description}`)) return false;
+            if (start && end) {
+              if (!task.dueLocal || task.dueLocal < start || task.dueLocal > end) return false;
+            }
+            return true;
+          });
+          return { events: events.slice(0, 50), tasks: tasks.slice(0, 50) };
+        }
         default:
           throw { code: "internal", message: `comando no simulado: ${command}` };
       }
@@ -288,10 +392,6 @@ test("crea una serie diaria y la muestra en el calendario", async ({ page }) => 
 
   await expect(page.getByText("Serie E2E").first()).toBeVisible();
   expect(await page.getByText("Serie E2E").count()).toBeGreaterThan(1);
-
-  await page.screenshot({
-    path: "docs/reportes/fase-3/evidencia/recurrencia-e2e.png",
-  });
 });
 
 test("edita todas las ocurrencias de una serie", async ({ page }) => {
@@ -312,4 +412,61 @@ test("edita todas las ocurrencias de una serie", async ({ page }) => {
   await expect(page.getByText("Serie maestra").first()).toBeVisible();
   expect(await page.getByText("Serie maestra").count()).toBeGreaterThan(1);
   await expect(page.getByText("Serie global")).toHaveCount(0);
+});
+
+test("crea una tarea, la superpone y la completa", async ({ page }) => {
+  await page.addInitScript(installTauriMock);
+  await page.goto("/");
+
+  const today = new Date().toISOString().slice(0, 10);
+  await page.getByRole("button", { name: "Empezar" }).click();
+  await page.getByRole("button", { name: "Nueva tarea" }).click();
+  await page.getByLabel("Título").fill("Pagar renta");
+  await page.getByLabel("Vencimiento").fill(today);
+  await page.getByLabel("Prioridad").selectOption("2");
+  await page.getByRole("button", { name: "Guardar tarea" }).click();
+
+  await expect(page.getByRole("button", { name: "Pagar renta", exact: true })).toBeVisible();
+  await expect(page.getByText("☐ Pagar renta")).toBeVisible();
+  await page.screenshot({
+    path: "docs/reportes/fase-4/evidencia/tareas-e2e.png",
+  });
+
+  await page.getByRole("tab", { name: /semana/i }).click();
+  await expect(page.getByText("☐ Pagar renta")).toBeVisible();
+  await page.getByRole("tab", { name: /mes/i }).click();
+
+  await page.getByRole("checkbox", { name: "Completar Pagar renta" }).click();
+  await expect(page.getByText("☐ Pagar renta")).toHaveCount(0);
+
+  await page.getByLabel("Buscar").fill("renta");
+  await expect(page.getByRole("button", { name: /Pagar renta/ })).toBeVisible();
+  await page.screenshot({
+    path: "docs/reportes/fase-4/evidencia/busqueda-e2e.png",
+  });
+  await page.getByRole("button", { name: /Pagar renta/ }).click();
+  await expect(page.getByRole("dialog", { name: "Editar tarea" })).toBeVisible();
+});
+
+test("la búsqueda ignora acentos y no devuelve resultados obsoletos", async ({ page }) => {
+  await page.addInitScript(installTauriMock);
+  await page.goto("/");
+
+  await page.getByRole("button", { name: "Empezar" }).click();
+  await page.getByRole("button", { name: "Nuevo evento" }).click();
+  await page.getByLabel("Título").fill("Café de equipo");
+  await page.getByRole("button", { name: "Guardar evento" }).click();
+
+  await page.getByLabel("Buscar").fill("cafe");
+  await expect(page.getByRole("button", { name: /Café de equipo/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await page.getByText("Café de equipo").first().click();
+  await page.getByLabel("Título").fill("Té de equipo");
+  await page.getByRole("button", { name: "Guardar evento" }).click();
+
+  await page.getByLabel("Buscar").fill("cafe");
+  await expect(page.getByText("Sin resultados.")).toBeVisible();
+  await page.getByLabel("Buscar").fill("te");
+  await expect(page.getByRole("button", { name: /Té de equipo/ })).toBeVisible();
 });

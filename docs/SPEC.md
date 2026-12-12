@@ -93,12 +93,14 @@ Fechas:
 - Eventos con hora: hora local + `tzid` IANA y UTC derivado para consultas por rango.
 - Eventos de todo el día: `YYYY-MM-DD` con fin exclusivo.
 - Recurrencia: `RRULE`, `EXDATE` y excepciones; instancias expandidas en Rust por rango visible.
+- Tareas: vencimiento opcional como fecha local `YYYY-MM-DD`, prioridad 0–3 y estados `pending`, `completed`, `cancelled`.
+- Búsqueda: FTS5 con `unicode61 remove_diacritics 2`; el índice se mantiene con disparadores en `events` y `tasks`, incluidas las bajas lógicas.
 
 ## 6. Contrato IPC
 
 Los comandos se declaran en Rust y se exportan a TypeScript (`src/bindings.ts`).
 
-Implementados hasta F1:
+Implementados hasta F4:
 
 | Comando | Uso |
 |---|---|
@@ -116,6 +118,12 @@ Implementados hasta F1:
 | `delete_event` | Borrado lógico de evento |
 | `update_event_occurrence` | Editar solo una instancia recurrente |
 | `delete_event_occurrence` | Excluir (EXDATE) una instancia recurrente |
+| `list_tasks` | Tareas activas ordenadas por estado, vencimiento y prioridad |
+| `create_task` | Crear tarea con calendario, vencimiento, prioridad y estado |
+| `update_task` | Editar tarea |
+| `set_task_status` | Completar, reabrir o cancelar una tarea |
+| `delete_task` | Borrado lógico de tarea |
+| `search` | Búsqueda agrupada de eventos y tareas con filtros de calendario y fechas |
 
 Convenciones:
 
@@ -128,10 +136,10 @@ Convenciones:
 Pantallas de v1:
 
 0. **Onboarding (F1):** zona horaria y primer día de la semana; crea el perfil local y el calendario «Personal».
-1. **Ventana principal (F2/F3):** barra (Hoy, ‹ ›, selector mes/semana/día/agenda, nuevo evento), sidebar con calendarios, lienzo FullCalendar, editor modal con recurrencia y alcance «esta vez / todas».
+1. **Ventana principal (F2–F4):** barra (Hoy, ‹ ›, selector mes/semana/día/agenda, buscar, nuevo evento), sidebar con calendarios y tareas, lienzo FullCalendar con eventos y tareas superpuestas, editor modal con recurrencia y alcance «esta vez / todas».
 2. **Editor de evento:** fechas y zonas, todo el día, recurrencia, recordatorios, calendario y categorías.
-3. **Editor de tarea:** vencimiento, prioridad, estado, notas.
-4. **Búsqueda:** resultados agrupados y filtros.
+3. **Editor de tarea (F4):** vencimiento, prioridad, estado y notas.
+4. **Búsqueda (F4):** resultados agrupados de eventos y tareas, con filtros de calendario y fechas.
 5. **Ajustes:** semana, 12/24 h, tema, idioma, calendario y aviso por defecto, backups, import/export.
 6. **Widget Android:** hoy + 3 próximos.
 

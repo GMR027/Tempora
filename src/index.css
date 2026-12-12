@@ -19,3 +19,13 @@ body,
 body {
   margin: 0;
 }
+
+/* Las tareas se superponen al calendario como franjas de todo el día. */
+.fc .tempora-task {
+  border-style: dashed;
+  opacity: 0.85;
+}
+
+.fc .tempora-task .fc-event-title {
+  font-style: italic;
+}
