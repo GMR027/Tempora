@@ -2,7 +2,7 @@
 
 **Fecha:** 2026-12-12
 **Rama:** `fase/4-tareas-busqueda`
-**Estado:** En revisión; veredicto independiente aprobable, pendiente de aprobación del usuario
+**Estado:** Aprobada por el usuario el 2026-12-12
 **Alcance:** CRUD de tareas con estado, prioridad y vencimiento; vista y superposición en el calendario; búsqueda FTS5 sin acentos con filtros y resultados agrupados.
 
 ## 1. Resumen
@@ -160,7 +160,7 @@ La limitación de excepciones no indexadas por título propio sigue documentada;
 - [x] Pruebas Rust, web y E2E en verde
 - [x] Builds Linux, Flatpak y APK
 - [ ] Revisión independiente resuelta
-- [ ] Aprobación explícita del usuario
+- [x] Aprobación explícita del usuario
 
 ## 12. Propuesta para F5
 
