@@ -2,7 +2,7 @@
 
 **Fecha:** 2026-12-11
 **Rama:** `fase/2-eventos`
-**Estado:** En revisión; revisión independiente resuelta, pendiente de aprobación del usuario
+**Estado:** Aprobada por el usuario el 2026-12-11
 **Alcance:** eventos, editor, vistas mes/semana/día/agenda, arrastre y consultas por rango.
 
 ## 1. Resumen
