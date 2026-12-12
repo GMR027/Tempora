@@ -2217,6 +2217,9 @@ pub fn search(
     };
 
     for master in masters {
+        if events.len() >= MAX_SEARCH_RESULTS {
+            break;
+        }
         let (Some(range_start), Some(range_end)) = (range_start, range_end) else {
             if matches_calendar(&master.calendar_id) {
                 events.push(master);
@@ -2269,6 +2272,9 @@ pub fn search(
     let mut tasks: Vec<Task> = Vec::new();
     if let Some(matcher) = &matcher {
         for id in fts_task_ids(conn, matcher, &user_id, calendar_filter, date_filter)? {
+            if tasks.len() >= MAX_SEARCH_RESULTS {
+                break;
+            }
             let Some(task) = get_task(conn, &id)? else {
                 continue;
             };
@@ -2278,6 +2284,9 @@ pub fn search(
         }
     } else {
         for task in list_tasks(conn)? {
+            if tasks.len() >= MAX_SEARCH_RESULTS {
+                break;
+            }
             if task_is_in_filters(&task, calendar_filter, date_filter) {
                 tasks.push(task);
             }
@@ -4774,6 +4783,53 @@ mod tests {
                 .events
                 .iter()
                 .any(|event| event.title == "Reunión diaria")
+        );
+    }
+
+    #[test]
+    fn busqueda_con_diez_mil_series_es_rapida() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+
+        {
+            let tx = conn.transaction().expect("transacción");
+            for index in 0..10_000 {
+                tx.execute(
+                    "INSERT INTO events
+                        (id, user_id, calendar_id, title, description, start_utc, end_utc,
+                         start_local, end_local, timezone, all_day, status, rrule, created_at,
+                         updated_at)
+                     VALUES (?1, (SELECT id FROM users LIMIT 1), ?2, 'Reunión diaria', '',
+                             '2026-06-01T09:00:00Z', '2026-06-01T10:00:00Z',
+                             '2026-06-01T09:00:00', '2026-06-01T10:00:00', 'UTC', 0,
+                             'confirmed', 'FREQ=DAILY;COUNT=100',
+                             '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                    params![format!("serie-{index}"), calendar.id],
+                )
+                .expect("serie");
+            }
+            tx.commit().expect("commit");
+        }
+
+        let started = std::time::Instant::now();
+        let results = search(
+            &conn,
+            "reunion",
+            None,
+            Some("2026-06-01"),
+            Some("2026-06-02"),
+            "America/Mexico_City",
+        )
+        .expect("búsqueda de series");
+        let elapsed = started.elapsed();
+        println!("búsqueda con 10 000 series: {elapsed:?}");
+
+        assert_eq!(results.events.len(), MAX_SEARCH_RESULTS);
+        // La puerta de F4 es 200 ms con 10 000 entidades en release.
+        let threshold = if cfg!(debug_assertions) { 1000 } else { 200 };
+        assert!(
+            elapsed.as_millis() < threshold,
+            "la búsqueda debe tardar menos de {threshold} ms, tardó {elapsed:?}"
         );
     }
 

@@ -21,8 +21,8 @@ La búsqueda usa FTS5 con `unicode61 remove_diacritics 2`: «reunion» encuentra
 | UI tareas | Panel lateral, editor modal, completar/reabrir y borrar con confirmación | Hecho |
 | Superposición | Tareas pendientes con vencimiento como eventos de todo el día | Hecho |
 | UI búsqueda | Buscador con debounce, filtros y resultados agrupados | Hecho |
-| Pruebas | 93 Rust, 57 web y 6 E2E Playwright | Hecho |
-| Rendimiento | Búsqueda con 10 000 entidades en 1,61 ms (release) | Hecho |
+| Pruebas | 94 Rust, 57 web y 6 E2E Playwright | Hecho |
+| Rendimiento | Búsqueda con 10 000 entidades en 1,70 ms (release) | Hecho |
 | Builds | Linux, Flatpak y APK actualizados | Hecho |
 
 ## 3. Modelo y reglas
@@ -37,7 +37,7 @@ La búsqueda usa FTS5 con `unicode61 remove_diacritics 2`: «reunion» encuentra
 - La consulta del usuario se convierte en tokens alfanuméricos con búsqueda por prefijo; la sintaxis de FTS5 nunca se ejecuta.
 - Sin texto, se puede buscar solo con filtros de calendario o fechas. El rango de fechas exige «desde» y «hasta».
 - En eventos con rango se devuelve la primera ocurrencia que cae dentro; en series sin rango se devuelve el maestro.
-- Límite de 50 resultados por grupo. La consulta FTS se une a `events`/`tasks` y aplica usuario, calendario y fechas antes de limitar a 10 000 coincidencias; así el filtro no se pierde por el orden de relevancia.
+- Límite de 50 resultados por grupo y 10 000 candidatos FTS por tipo. La consulta FTS se une a `events`/`tasks` y aplica usuario, calendario y fechas antes del límite en eventos no recurrentes y tareas; en series recurrentes con fechas, la comprobación se hace al expandir porque depende del RRULE.
 - Decisiones de diseño en [`docs/adr/0008-busqueda-fts5.md`](../../adr/0008-busqueda-fts5.md).
 
 ## 4. Interfaz
@@ -52,11 +52,11 @@ La búsqueda usa FTS5 con `unicode61 remove_diacritics 2`: «reunion» encuentra
 
 | Suite | Resultado |
 |---|---|
-| `cargo test` | 93/93 |
+| `cargo test` | 94/94 |
 | `vitest run --coverage` | 57/57 |
 | Playwright E2E | 6/6 |
-| Cobertura Rust (total) | 95,82 % líneas |
-| Cobertura Rust (servicio) | 96,18 % líneas |
+| Cobertura Rust (total) | 95,86 % líneas |
+| Cobertura Rust (servicio) | 96,23 % líneas |
 | Cobertura Rust (comandos) | 94,94 % líneas |
 | Cobertura Rust (DB) | 99,50 % líneas |
 | Cobertura web | 88,07 % líneas, 81,48 % ramas |
@@ -77,10 +77,11 @@ Casos cubiertos:
 
 | Medición | Resultado |
 |---|---|
-| Búsqueda «indice 4999» con 10 000 entidades (release) | **1,61 ms** |
+| Búsqueda «indice 4999» con 10 000 entidades (release) | **1,70 ms** |
+| Búsqueda amplia con 10 000 series recurrentes y filtro de fecha (release) | **148,31 ms** |
 | Límite de la puerta | 200 ms |
 
-La prueba inserta 5 000 eventos y 5 000 tareas, busca un término que coincide con una de cada grupo y mide solo la consulta.
+La primera prueba inserta 5 000 eventos y 5 000 tareas, busca un término que coincide con una de cada grupo y mide solo la consulta. La segunda inserta 10 000 series diarias y busca un término común con un rango de dos días; es el caso más costoso porque obliga a expandir hasta 50 series.
 
 ## 7. Verificación manual
 
@@ -98,6 +99,7 @@ La prueba inserta 5 000 eventos y 5 000 tareas, busca un término que coincide c
 | `evidencia/tareas-e2e.png` | Panel y superposición de una tarea en FullCalendar |
 | `evidencia/busqueda-e2e.png` | Resultados agrupados de búsqueda |
 | `evidencia/rendimiento-busqueda-10k.txt` | Búsqueda con 10 000 entidades |
+| `evidencia/rendimiento-busqueda-10k-series.txt` | Búsqueda amplia con 10 000 series recurrentes |
 | `evidencia/cobertura-rust.txt` | Cobertura Rust |
 | `evidencia/cobertura-web.txt` | Cobertura web |
 | `evidencia/e2e-verificacion.txt` | Salida de Playwright (6/6) |
