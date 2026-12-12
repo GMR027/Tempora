@@ -26,6 +26,12 @@ pub enum ServiceError {
     InvalidTimezone(String),
     #[error("el primer día de la semana debe estar entre 0 y 6")]
     InvalidWeekStart,
+    #[error("el formato de hora debe ser 12h o 24h")]
+    InvalidTimeFormat,
+    #[error("el tema debe ser dark, light o system")]
+    InvalidTheme,
+    #[error("el idioma debe ser es o en")]
+    InvalidLanguage,
     #[error("primero hay que completar la configuración inicial")]
     NotOnboarded,
     #[error("el calendario no existe")]
@@ -72,6 +78,16 @@ pub enum ServiceError {
     TaskNotFound,
     #[error("el rango de fechas de la búsqueda no es válido; indica desde y hasta")]
     InvalidSearchDate,
+    #[error("el archivo iCalendar no es válido: {0}")]
+    InvalidIcs(String),
+    #[error("el archivo iCalendar es demasiado grande")]
+    IcsTooLarge,
+    #[error("el nombre del backup no es válido")]
+    InvalidBackupName,
+    #[error("el backup no existe")]
+    BackupNotFound,
+    #[error("el backup está dañado o es incompatible")]
+    InvalidBackup,
     #[error(transparent)]
     Db(#[from] DbError),
     #[error(transparent)]
@@ -83,6 +99,9 @@ const DEFAULT_CALENDAR_NAME: &str = "Personal";
 const DEFAULT_CALENDAR_COLOR: &str = "#4f46e5";
 const DEFAULT_TIMEZONE: &str = "UTC";
 const DEFAULT_WEEK_START: i32 = 1;
+const DEFAULT_TIME_FORMAT: &str = "24h";
+const DEFAULT_THEME: &str = "dark";
+const DEFAULT_LANGUAGE: &str = "es";
 
 fn now() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
@@ -118,13 +137,61 @@ fn read_settings(conn: &Connection) -> Result<Settings, ServiceError> {
         .filter(|value| (0..=6).contains(value))
         .unwrap_or(DEFAULT_WEEK_START);
 
+    let time_format = get_setting(conn, "time_format")?
+        .filter(|value| matches!(value.as_str(), "12h" | "24h"))
+        .unwrap_or_else(|| DEFAULT_TIME_FORMAT.into());
+    let theme = get_setting(conn, "theme")?
+        .filter(|value| matches!(value.as_str(), "dark" | "light" | "system"))
+        .unwrap_or_else(|| DEFAULT_THEME.into());
+    let language = get_setting(conn, "language")?
+        .filter(|value| matches!(value.as_str(), "es" | "en"))
+        .unwrap_or_else(|| DEFAULT_LANGUAGE.into());
+
+    let default_calendar_id = match get_setting(conn, "default_calendar_id")? {
+        Some(id) => {
+            let exists: i64 = conn.query_row(
+                "SELECT count(*) FROM calendars
+                 WHERE id = ?1 AND deleted_at IS NULL",
+                [&id],
+                |row| row.get(0),
+            )?;
+            (exists > 0).then_some(id)
+        }
+        None => None,
+    }
+    .or_else(|| {
+        local_user_id(conn)
+            .ok()
+            .flatten()
+            .and_then(|user_id| default_calendar_for_user(conn, &user_id).ok().flatten())
+    });
+
     Ok(Settings {
         timezone,
         week_start,
+        time_format,
+        theme,
+        language,
+        default_calendar_id,
     })
 }
 
-fn local_user_id(conn: &Connection) -> Result<Option<String>, ServiceError> {
+fn default_calendar_for_user(
+    conn: &Connection,
+    user_id: &str,
+) -> Result<Option<String>, ServiceError> {
+    conn.query_row(
+        "SELECT id FROM calendars
+         WHERE user_id = ?1 AND deleted_at IS NULL
+         ORDER BY is_default DESC, sort_order, created_at LIMIT 1",
+        [user_id],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(Into::into)
+}
+
+pub(crate) fn local_user_id(conn: &Connection) -> Result<Option<String>, ServiceError> {
     // El perfil local se identifica por su cuenta `local`, no por ser el más
     // antiguo: al importar o sincronizar pueden existir otros usuarios.
     conn.query_row(
@@ -242,6 +309,18 @@ pub fn complete_onboarding(
     ensure_default_calendar(&tx, &user_id)?;
     set_setting(&tx, "timezone", &timezone)?;
     set_setting(&tx, "week_start", &week_start.to_string())?;
+    for (key, default) in [
+        ("time_format", DEFAULT_TIME_FORMAT),
+        ("theme", DEFAULT_THEME),
+        ("language", DEFAULT_LANGUAGE),
+    ] {
+        if get_setting(&tx, key)?.is_none() {
+            set_setting(&tx, key, default)?;
+        }
+    }
+    if let Some(default_calendar) = default_calendar_for_user(&tx, &user_id)? {
+        set_setting(&tx, "default_calendar_id", &default_calendar)?;
+    }
     set_setting(&tx, "onboarding_completed", "1")?;
     tx.commit()?;
 
@@ -511,13 +590,54 @@ pub fn update_settings(
     conn: &mut Connection,
     timezone: &str,
     week_start: i32,
+    time_format: &str,
+    theme: &str,
+    language: &str,
+    default_calendar_id: Option<&str>,
 ) -> Result<Settings, ServiceError> {
     let timezone = clean_timezone(timezone)?;
     validate_week_start(week_start)?;
 
+    let time_format = time_format.trim();
+    if !matches!(time_format, "12h" | "24h") {
+        return Err(ServiceError::InvalidTimeFormat);
+    }
+    let theme = theme.trim();
+    if !matches!(theme, "dark" | "light" | "system") {
+        return Err(ServiceError::InvalidTheme);
+    }
+    let language = language.trim();
+    if !matches!(language, "es" | "en") {
+        return Err(ServiceError::InvalidLanguage);
+    }
+
+    let user_id = local_user_id(conn)?.ok_or(ServiceError::NotOnboarded)?;
+    let default_calendar_id = match default_calendar_id
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    {
+        Some(id) => {
+            let exists: i64 = conn.query_row(
+                "SELECT count(*) FROM calendars
+                 WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
+                params![id, user_id],
+                |row| row.get(0),
+            )?;
+            if exists == 0 {
+                return Err(ServiceError::CalendarNotFound);
+            }
+            id.to_string()
+        }
+        None => default_calendar_for_user(conn, &user_id)?.ok_or(ServiceError::CalendarNotFound)?,
+    };
+
     let tx = conn.transaction()?;
     set_setting(&tx, "timezone", &timezone)?;
     set_setting(&tx, "week_start", &week_start.to_string())?;
+    set_setting(&tx, "time_format", time_format)?;
+    set_setting(&tx, "theme", theme)?;
+    set_setting(&tx, "language", language)?;
+    set_setting(&tx, "default_calendar_id", &default_calendar_id)?;
     tx.commit()?;
 
     read_settings(conn)
@@ -569,6 +689,7 @@ fn validate_week_start(week_start: i32) -> Result<(), ServiceError> {
 
 struct StoredEvent {
     rrule: Option<String>,
+    uid: Option<String>,
     title: String,
     description: String,
     location: String,
@@ -764,6 +885,16 @@ fn clean_event_text(
     Ok(value.to_string())
 }
 
+fn clean_uid(value: Option<&str>) -> Result<Option<String>, ServiceError> {
+    let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    if value.chars().count() > 1024 || value.chars().any(char::is_control) {
+        return Err(ServiceError::InvalidEventText("el UID"));
+    }
+    Ok(Some(value.to_string()))
+}
+
 fn clean_event_title(value: &str) -> Result<String, ServiceError> {
     let value = value.trim();
     if value.is_empty() {
@@ -784,6 +915,7 @@ fn normalize_event(
     input: &EventInput,
 ) -> Result<StoredEvent, ServiceError> {
     let title = clean_event_title(&input.title)?;
+    let uid = clean_uid(input.uid.as_deref())?;
     let description = clean_event_text(&input.description, 4000, "la descripción", true)?;
     let location = clean_event_text(&input.location, 500, "la ubicación", false)?;
     let url = input.url.trim().to_string();
@@ -839,6 +971,7 @@ fn normalize_event(
 
         return Ok(StoredEvent {
             rrule,
+            uid,
             title,
             description,
             location,
@@ -868,6 +1001,7 @@ fn normalize_event(
 
     Ok(StoredEvent {
         rrule,
+        uid,
         title,
         description,
         location,
@@ -1366,9 +1500,9 @@ pub fn create_event(conn: &mut Connection, input: &EventInput) -> Result<Event, 
     tx.execute(
         "INSERT INTO events
             (id, user_id, calendar_id, title, description, location, url,
-             start_utc, end_utc, start_local, end_local, timezone, all_day, status, rrule,
+             start_utc, end_utc, start_local, end_local, timezone, all_day, status, rrule, uid,
              created_at, updated_at, revision, origin)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16, 1, 'local')",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?17, 1, 'local')",
         params![
             id,
             user_id,
@@ -1385,6 +1519,7 @@ pub fn create_event(conn: &mut Connection, input: &EventInput) -> Result<Event, 
             i64::from(stored.all_day),
             stored.status,
             stored.rrule,
+            stored.uid,
             timestamp
         ],
     )?;
@@ -1413,8 +1548,9 @@ pub fn update_event(
          SET calendar_id = ?2, title = ?3, description = ?4, location = ?5, url = ?6,
              start_utc = ?7, end_utc = ?8, start_local = ?9, end_local = ?10,
              timezone = ?11, all_day = ?12, status = ?13, rrule = ?14,
-             revision = revision + 1, updated_at = ?15
-         WHERE id = ?1 AND user_id = ?16 AND deleted_at IS NULL",
+             uid = COALESCE(?15, uid),
+             revision = revision + 1, updated_at = ?16
+         WHERE id = ?1 AND user_id = ?17 AND deleted_at IS NULL",
         params![
             id,
             input.calendar_id,
@@ -1430,6 +1566,7 @@ pub fn update_event(
             i64::from(stored.all_day),
             stored.status,
             stored.rrule,
+            stored.uid,
             now(),
             user_id
         ],
@@ -1695,6 +1832,7 @@ pub fn delete_event(conn: &mut Connection, id: &str) -> Result<(), ServiceError>
 // ---------------------------------------------------------------------------
 
 struct StoredTask {
+    uid: Option<String>,
     title: String,
     description: String,
     status: String,
@@ -1729,6 +1867,7 @@ fn normalize_task(
     input: &TaskInput,
 ) -> Result<StoredTask, ServiceError> {
     let title = clean_task_title(&input.title)?;
+    let uid = clean_uid(input.uid.as_deref())?;
     let description = clean_event_text(&input.description, 4000, "la descripción", true)?;
     let status = validate_task_status(&input.status)?.to_string();
     if !(0..=3).contains(&input.priority) {
@@ -1758,6 +1897,7 @@ fn normalize_task(
     }
 
     Ok(StoredTask {
+        uid,
         title,
         description,
         status,
@@ -1827,8 +1967,8 @@ pub fn create_task(conn: &mut Connection, input: &TaskInput) -> Result<Task, Ser
     conn.execute(
         "INSERT INTO tasks
             (id, user_id, calendar_id, title, description, status, priority, due_local,
-             completed_at, created_at, updated_at, revision, origin)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, 1, 'local')",
+             completed_at, uid, created_at, updated_at, revision, origin)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, 1, 'local')",
         params![
             id,
             user_id,
@@ -1839,6 +1979,7 @@ pub fn create_task(conn: &mut Connection, input: &TaskInput) -> Result<Task, Ser
             stored.priority,
             stored.due_local,
             completed_at,
+            stored.uid,
             timestamp
         ],
     )?;
@@ -1861,6 +2002,7 @@ pub fn update_task(
              due_local = ?7,
              completed_at = CASE WHEN ?5 = 'completed' THEN COALESCE(completed_at, ?8)
                                  ELSE NULL END,
+             uid = COALESCE(?10, uid),
              revision = revision + 1, updated_at = ?8
          WHERE id = ?1 AND user_id = ?9 AND deleted_at IS NULL",
         params![
@@ -1872,7 +2014,8 @@ pub fn update_task(
             stored.priority,
             stored.due_local,
             timestamp,
-            user_id
+            user_id,
+            stored.uid
         ],
     )?;
     if updated == 0 {
@@ -2490,6 +2633,13 @@ mod tests {
         assert!(state.calendars[0].visible);
         assert_eq!(state.settings.timezone, "America/Mexico_City");
         assert_eq!(state.settings.week_start, 1);
+        assert_eq!(state.settings.time_format, "24h");
+        assert_eq!(state.settings.theme, "dark");
+        assert_eq!(state.settings.language, "es");
+        assert_eq!(
+            state.settings.default_calendar_id.as_deref(),
+            Some(state.calendars[0].id.as_str())
+        );
     }
 
     #[test]
@@ -2542,11 +2692,11 @@ mod tests {
             Err(ServiceError::InvalidColor)
         ));
         assert!(matches!(
-            update_settings(&mut conn, "Marte/Olympus", 1),
+            update_settings(&mut conn, "Marte/Olympus", 1, "24h", "dark", "es", None,),
             Err(ServiceError::InvalidTimezone(_))
         ));
         assert!(matches!(
-            update_settings(&mut conn, "UTC", 9),
+            update_settings(&mut conn, "UTC", 9, "24h", "dark", "es", None),
             Err(ServiceError::InvalidWeekStart)
         ));
 
@@ -2602,10 +2752,14 @@ mod tests {
     #[test]
     fn actualizar_ajustes() {
         let mut conn = onboarded();
-        let settings = update_settings(&mut conn, "Europe/Madrid", 0).expect("ajustes");
+        let settings = update_settings(&mut conn, "Europe/Madrid", 0, "12h", "light", "en", None)
+            .expect("ajustes");
 
         assert_eq!(settings.timezone, "Europe/Madrid");
         assert_eq!(settings.week_start, 0);
+        assert_eq!(settings.time_format, "12h");
+        assert_eq!(settings.theme, "light");
+        assert_eq!(settings.language, "en");
     }
 
     #[test]
@@ -2810,6 +2964,7 @@ mod tests {
             timezone: "America/Mexico_City".into(),
             status: "confirmed".into(),
             rrule: None,
+            uid: None,
         }
     }
 
@@ -2825,6 +2980,7 @@ mod tests {
             status: "pending".into(),
             priority: 1,
             due_local: Some("2026-12-20".into()),
+            uid: None,
         }
     }
 
@@ -4032,6 +4188,53 @@ mod tests {
     }
 
     #[test]
+    fn valida_ajustes_de_interfaz_y_calendario_predeterminado() {
+        let mut conn = onboarded();
+        let work = create_calendar(&mut conn, "Trabajo", "#0ea5e9").expect("calendario");
+
+        assert!(matches!(
+            update_settings(&mut conn, "UTC", 1, "25h", "dark", "es", Some(&work.id)),
+            Err(ServiceError::InvalidTimeFormat)
+        ));
+        assert!(matches!(
+            update_settings(&mut conn, "UTC", 1, "24h", "neon", "es", Some(&work.id)),
+            Err(ServiceError::InvalidTheme)
+        ));
+        assert!(matches!(
+            update_settings(&mut conn, "UTC", 1, "24h", "dark", "fr", Some(&work.id)),
+            Err(ServiceError::InvalidLanguage)
+        ));
+        assert!(matches!(
+            update_settings(&mut conn, "UTC", 1, "24h", "dark", "es", Some("no-existe")),
+            Err(ServiceError::CalendarNotFound)
+        ));
+
+        let settings = update_settings(
+            &mut conn,
+            "Europe/Madrid",
+            0,
+            "12h",
+            "system",
+            "en",
+            Some(&work.id),
+        )
+        .expect("ajustes");
+        assert_eq!(settings.time_format, "12h");
+        assert_eq!(settings.theme, "system");
+        assert_eq!(settings.language, "en");
+        assert_eq!(
+            settings.default_calendar_id.as_deref(),
+            Some(work.id.as_str())
+        );
+
+        let state = bootstrap(&conn).expect("bootstrap");
+        assert_eq!(
+            state.settings.default_calendar_id.as_deref(),
+            Some(work.id.as_str())
+        );
+    }
+
+    #[test]
     fn ajustes_persisten_al_reabrir() {
         let path = std::env::temp_dir()
             .join(format!("tempora-f1-settings-{}", std::process::id()))
@@ -4043,7 +4246,8 @@ mod tests {
         {
             let mut conn = crate::db::open(&path).expect("abrir");
             complete_onboarding(&mut conn, "America/Mexico_City", 1).expect("onboarding");
-            update_settings(&mut conn, "Europe/Madrid", 0).expect("ajustes");
+            update_settings(&mut conn, "Europe/Madrid", 0, "24h", "dark", "es", None)
+                .expect("ajustes");
         }
 
         let conn = crate::db::open(&path).expect("reabrir");

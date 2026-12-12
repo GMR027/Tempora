@@ -12,11 +12,13 @@ import {
   type TaskInput_Deserialize as TaskInput,
 } from "../bindings";
 import { bootstrapQueryKey, errorMessage, WEEK_START_OPTIONS } from "../lib/app";
+import { useI18n } from "../lib/i18n";
 import { defaultEventTimes } from "../lib/dates";
 import CalendarForm from "./CalendarForm";
 import type { ViewEvent } from "./CalendarView";
 import EventEditor from "./EventEditor";
 import SearchBar from "./SearchBar";
+import SettingsPanel from "./SettingsPanel";
 import TaskEditor from "./TaskEditor";
 import TaskPanel from "./TaskPanel";
 
@@ -60,6 +62,7 @@ function nextDate(date: string): string {
 }
 
 export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const calendarRef = useRef<FullCalendarRef | null>(null);
   const newCalendarButtonRef = useRef<HTMLButtonElement>(null);
@@ -69,6 +72,7 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
   const [editor, setEditor] = useState<EditorState>(null);
   const [taskEditor, setTaskEditor] = useState<TaskEditorState>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [range, setRange] = useState<{ startUtc: string; endUtc: string } | null>(null);
 
   const invalidateCalendars = () => queryClient.invalidateQueries({ queryKey: bootstrapQueryKey });
@@ -411,25 +415,34 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
   const viewEvents = [...eventViewEvents, ...taskViewEvents];
 
   const visibleCalendars = bootstrap.calendars.filter((calendar) => calendar.visible);
+  const defaultCalendarId =
+    bootstrap.calendars.find(
+      (calendar) => calendar.id === bootstrap.settings.defaultCalendarId && calendar.visible,
+    )?.id ??
+    visibleCalendars[0]?.id ??
+    bootstrap.calendars[0]?.id ??
+    "";
   const editorDefaults =
     editor?.mode === "create"
       ? { start: editor.start, end: editor.end, allDay: editor.allDay }
       : { start: "", end: "", allDay: false };
 
   return (
-    <div className="flex h-screen flex-col bg-neutral-950 text-neutral-100">
-      <header className="flex items-baseline justify-between border-b border-neutral-800 px-6 py-4">
+    <div className="flex min-h-screen flex-col bg-neutral-950 text-neutral-100 md:h-screen">
+      <header className="flex flex-wrap items-baseline justify-between gap-3 border-b border-neutral-800 px-4 pt-10 pb-3 md:px-6 md:py-4">
         <div>
           <h1 className="text-xl font-semibold">Tempora</h1>
           <p className="text-xs tracking-widest text-neutral-500 uppercase">
-            F4 · Tareas y búsqueda
+            {t("F5 · Portabilidad")}
           </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2 md:gap-3">
           <p className="hidden text-xs text-neutral-500 sm:block">
             {bootstrap.settings.timezone} · semana empieza en{" "}
-            {WEEK_START_OPTIONS.find((option) => option.value === bootstrap.settings.weekStart)
-              ?.label ?? "Lunes"}
+            {t(
+              WEEK_START_OPTIONS.find((option) => option.value === bootstrap.settings.weekStart)
+                ?.label ?? "Lunes",
+            )}
           </p>
           <SearchBar
             calendars={bootstrap.calendars}
@@ -439,29 +452,36 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
             timezone={bootstrap.settings.timezone}
           />
           <button
+            className="rounded border border-neutral-600 px-3 py-1.5 text-sm"
+            onClick={() => setSettingsOpen(true)}
+            type="button"
+          >
+            {t("Ajustes")}
+          </button>
+          <button
             className="rounded bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white"
             onClick={openCreateEventNow}
             type="button"
           >
-            Nuevo evento
+            {t("Nuevo evento")}
           </button>
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <aside
-          aria-label="Calendarios"
-          className="w-80 shrink-0 space-y-4 overflow-y-auto border-r border-neutral-800 p-4"
+          aria-label={t("Calendarios")}
+          className="max-h-[45vh] w-full shrink-0 space-y-4 overflow-y-auto border-b border-neutral-800 p-4 md:max-h-none md:w-80 md:border-r md:border-b-0"
         >
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-medium">Calendarios</h2>
+            <h2 className="text-sm font-medium">{t("Calendarios")}</h2>
             <button
               className="rounded border border-neutral-600 px-2 py-1 text-xs"
               onClick={openCreateCalendar}
               ref={newCalendarButtonRef}
               type="button"
             >
-              Nuevo calendario
+              {t("Nuevo calendario")}
             </button>
           </div>
 
@@ -476,7 +496,7 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
               <li className="rounded px-2 py-1.5 hover:bg-neutral-900" key={calendar.id}>
                 <div className="flex items-center gap-2">
                   <input
-                    aria-label={`Mostrar ${calendar.name}`}
+                    aria-label={t("Mostrar {name}", { name: calendar.name })}
                     checked={calendar.visible}
                     onChange={(event) =>
                       visibility.mutate({
@@ -493,15 +513,15 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
                   />
                   <span className="flex-1 truncate text-sm">{calendar.name}</span>
                   <button
-                    aria-label={`Editar ${calendar.name}`}
+                    aria-label={t("Editar {name}", { name: calendar.name })}
                     className="text-xs text-neutral-400 hover:text-neutral-100"
                     onClick={() => openEditCalendar(calendar)}
                     type="button"
                   >
-                    Editar
+                    {t("Editar")}
                   </button>
                   <button
-                    aria-label={`Eliminar ${calendar.name}`}
+                    aria-label={t("Eliminar {name}", { name: calendar.name })}
                     className="text-xs text-neutral-400 hover:text-red-400"
                     onClick={() => {
                       remove.reset();
@@ -509,21 +529,21 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
                     }}
                     type="button"
                   >
-                    Eliminar
+                    {t("Eliminar")}
                   </button>
                 </div>
 
                 {calendar.isDefault ? (
-                  <p className="mt-1 pl-5 text-[10px] text-neutral-500">Predeterminado</p>
+                  <p className="mt-1 pl-5 text-[10px] text-neutral-500">{t("Predeterminado")}</p>
                 ) : null}
 
                 {confirmingDelete === calendar.id ? (
                   <div
-                    aria-label={`Confirmar eliminación de ${calendar.name}`}
+                    aria-label={t("Confirmar eliminación de {name}", { name: calendar.name })}
                     className="mt-2 flex items-center gap-2 pl-5 text-xs"
                     role="group"
                   >
-                    <span>¿Eliminar «{calendar.name}»?</span>
+                    <span>{t("¿Eliminar «{name}»?", { name: calendar.name })}</span>
                     <button
                       autoFocus
                       className="rounded bg-red-700 px-2 py-0.5 text-white"
@@ -531,7 +551,7 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
                       onClick={() => remove.mutate(calendar.id)}
                       type="button"
                     >
-                      Sí
+                      {t("Sí")}
                     </button>
                     <button
                       className="rounded border border-neutral-600 px-2 py-0.5"
@@ -542,7 +562,7 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
                       }}
                       type="button"
                     >
-                      No
+                      {t("No")}
                     </button>
                   </div>
                 ) : null}
@@ -576,12 +596,14 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
           ) : null}
 
           <p className="text-xs text-neutral-600">
-            {bootstrap.calendars.length} de 50 calendarios. La visibilidad se guarda al instante.
+            {t("{count} de 50 calendarios. La visibilidad se guarda al instante.", {
+              count: bootstrap.calendars.length,
+            })}
           </p>
 
           <p className="text-xs text-neutral-600">
-            Atajos: <kbd>N</kbd> nuevo evento, <kbd>T</kbd> hoy, <kbd>Ctrl</kbd>+<kbd>K</kbd>{" "}
-            buscar.
+            {t("Atajos:")} <kbd>N</kbd> {t("nuevo evento")}, <kbd>T</kbd> {t("hoy")},{" "}
+            <kbd>Ctrl</kbd>+<kbd>K</kbd> {t("buscar.")}
           </p>
 
           <TaskPanel
@@ -600,37 +622,41 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
 
           {toggleTask.error ? (
             <p className="text-xs text-red-400" role="alert">
-              No se pudo actualizar la tarea: {errorMessage(toggleTask.error)}
+              {t("No se pudo actualizar la tarea:")} {errorMessage(toggleTask.error)}
             </p>
           ) : null}
         </aside>
 
-        <main className="flex min-w-0 flex-1 flex-col gap-2 overflow-hidden p-4">
+        <main className="flex min-h-[32rem] min-w-0 flex-1 flex-col gap-2 overflow-hidden p-4">
           {moveEvent.error ? (
             <p className="text-xs text-red-400" role="alert">
-              No se pudo mover el evento: {errorMessage(moveEvent.error)}
+              {t("No se pudo mover el evento:")} {errorMessage(moveEvent.error)}
             </p>
           ) : null}
           {eventsQuery.isError ? (
             <p className="text-xs text-red-400" role="alert">
-              No se pudieron cargar los eventos: {errorMessage(eventsQuery.error)}{" "}
+              {t("No se pudieron cargar los eventos:")} {errorMessage(eventsQuery.error)}{" "}
               <button className="underline" onClick={() => eventsQuery.refetch()} type="button">
-                Reintentar
+                {t("Reintentar")}
               </button>
             </p>
           ) : null}
           {visibleCalendars.length === 0 ? (
             <p className="text-xs text-amber-400">
-              Todos los calendarios están ocultos; activa alguno para ver sus eventos.
+              {t("Todos los calendarios están ocultos; activa alguno para ver sus eventos.")}
             </p>
           ) : null}
 
           <div className="min-h-0 flex-1">
-            <Suspense fallback={<p className="text-sm text-neutral-500">Cargando calendario…</p>}>
+            <Suspense
+              fallback={<p className="text-sm text-neutral-500">{t("Cargando calendario…")}</p>}
+            >
               <CalendarView
                 calendarRef={calendarRef}
                 events={viewEvents}
                 firstDay={bootstrap.settings.weekStart}
+                language={bootstrap.settings.language === "en" ? "en" : "es"}
+                timeFormat={bootstrap.settings.timeFormat}
                 timeZone={bootstrap.settings.timezone}
                 onEventChange={handleEventChange}
                 onEventClick={openEditorForEvent}
@@ -649,6 +675,7 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
           defaultEnd={editorDefaults.end}
           defaultStart={editorDefaults.start}
           defaultTimezone={bootstrap.settings.timezone}
+          defaultCalendarId={defaultCalendarId}
           event={editor.mode === "edit" ? editor.event : undefined}
           mode={editor.mode}
           onClose={() => setEditor(null)}
@@ -657,10 +684,14 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
         />
       ) : null}
 
+      {settingsOpen ? (
+        <SettingsPanel bootstrap={bootstrap} onClose={() => setSettingsOpen(false)} />
+      ) : null}
+
       {taskEditor ? (
         <TaskEditor
           calendars={bootstrap.calendars}
-          defaultCalendarId={visibleCalendars[0]?.id ?? bootstrap.calendars[0]?.id ?? ""}
+          defaultCalendarId={defaultCalendarId}
           mode={taskEditor.mode}
           onClose={() => setTaskEditor(null)}
           onDelete={taskEditor.mode === "edit" ? deleteCurrentTask : undefined}

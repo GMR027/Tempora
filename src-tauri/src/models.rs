@@ -18,6 +18,10 @@ pub struct Calendar {
 pub struct Settings {
     pub timezone: String,
     pub week_start: i32,
+    pub time_format: String,
+    pub theme: String,
+    pub language: String,
+    pub default_calendar_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
@@ -47,6 +51,9 @@ pub struct EventInput {
     pub status: String,
     #[serde(default)]
     pub rrule: Option<String>,
+    /// UID del archivo iCalendar; se conserva al editar.
+    #[serde(default)]
+    pub uid: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
@@ -98,6 +105,9 @@ pub struct TaskInput {
     pub priority: i32,
     #[serde(default)]
     pub due_local: Option<String>,
+    /// UID del archivo iCalendar; se conserva al editar.
+    #[serde(default)]
+    pub uid: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]

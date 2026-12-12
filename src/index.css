@@ -29,3 +29,44 @@ body {
 .fc .tempora-task .fc-event-title {
   font-style: italic;
 }
+
+/* Tema claro mínimo; el sistema visual completo llega en F9. */
+[data-theme="light"] body {
+  background: #fafaf9;
+  color: #171717;
+}
+[data-theme="light"] .bg-neutral-950 {
+  background-color: #ffffff;
+}
+[data-theme="light"] .bg-neutral-900 {
+  background-color: #f5f5f4;
+}
+[data-theme="light"] .bg-black\/60 {
+  background-color: rgb(0 0 0 / 0.35);
+}
+[data-theme="light"] .text-neutral-100 {
+  color: #171717;
+}
+[data-theme="light"] .text-neutral-300 {
+  color: #404040;
+}
+[data-theme="light"] .text-neutral-400 {
+  color: #525252;
+}
+[data-theme="light"] .text-neutral-500,
+[data-theme="light"] .text-neutral-600 {
+  color: #737373;
+}
+[data-theme="light"] .border-neutral-800 {
+  border-color: #e5e5e5;
+}
+[data-theme="light"] .border-neutral-700,
+[data-theme="light"] .border-neutral-600 {
+  border-color: #d4d4d4;
+}
+[data-theme="light"] .hover\:bg-neutral-900:hover {
+  background-color: #e7e5e4;
+}
+[data-theme="light"] .hover\:bg-neutral-800:hover {
+  background-color: #e7e5e4;
+}

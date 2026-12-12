@@ -10,6 +10,7 @@ import {
 } from "../bindings";
 import { errorMessage } from "../lib/app";
 import { formatLocalDateTimeInZone } from "../lib/dates";
+import { useI18n } from "../lib/i18n";
 
 type Props = {
   calendars: Calendar[];
@@ -17,12 +18,6 @@ type Props = {
   inputRef: RefObject<HTMLInputElement | null>;
   onOpenEvent: (event: Event) => void;
   onOpenTask: (task: Task) => void;
-};
-
-const TASK_STATUS_LABELS: Record<string, string> = {
-  pending: "Pendiente",
-  completed: "Completada",
-  cancelled: "Cancelada",
 };
 
 function eventStartLabel(event: Event, timezone: string): string {
@@ -39,6 +34,7 @@ export default function SearchBar({
   onOpenEvent,
   onOpenTask,
 }: Props) {
+  const { t } = useI18n();
   const [term, setTerm] = useState("");
   const [debounced, setDebounced] = useState("");
   const [calendarId, setCalendarId] = useState("");
@@ -97,12 +93,12 @@ export default function SearchBar({
   }
 
   return (
-    <div className="relative" ref={containerRef} role="search">
+    <div className="relative w-full sm:w-auto" ref={containerRef} role="search">
       <input
         aria-controls="panel-busqueda"
         aria-expanded={open}
-        aria-label="Buscar"
-        className="w-56 rounded border border-neutral-600 bg-neutral-950 px-3 py-1.5 text-sm placeholder:text-neutral-500"
+        aria-label={t("Buscar")}
+        className="w-full rounded border sm:w-56 border-neutral-600 bg-neutral-950 px-3 py-1.5 text-sm placeholder:text-neutral-500"
         maxLength={200}
         onChange={(event) => {
           setTerm(event.target.value);
@@ -115,7 +111,7 @@ export default function SearchBar({
             event.currentTarget.blur();
           }
         }}
-        placeholder="Buscar eventos y tareas…"
+        placeholder={t("Buscar eventos y tareas…")}
         ref={inputRef}
         type="search"
         value={term}
@@ -123,21 +119,21 @@ export default function SearchBar({
 
       {open ? (
         <div
-          aria-label="Panel de búsqueda"
-          className="absolute right-0 z-40 mt-2 w-[min(30rem,calc(100vw-2rem))] space-y-3 rounded-lg border border-neutral-700 bg-neutral-900 p-4 shadow-xl"
+          aria-label={t("Panel de búsqueda")}
+          className="absolute left-0 right-auto z-40 mt-2 w-full max-w-[calc(100vw-2rem)] space-y-3 rounded-lg border border-neutral-700 bg-neutral-900 p-4 shadow-xl sm:left-auto sm:right-0 sm:w-[30rem]"
           id="panel-busqueda"
           role="region"
         >
           <div className="grid gap-2 sm:grid-cols-3">
             <label className="block text-xs">
-              <span className="mb-1 block text-neutral-400">Calendario</span>
+              <span className="mb-1 block text-neutral-400">{t("Calendario")}</span>
               <select
-                aria-label="Filtrar por calendario"
+                aria-label={t("Filtrar por calendario")}
                 className="w-full rounded border border-neutral-600 bg-neutral-950 px-2 py-1"
                 onChange={(event) => setCalendarId(event.target.value)}
                 value={calendarId}
               >
-                <option value="">Todos</option>
+                <option value="">{t("Todos")}</option>
                 {calendars.map((calendar) => (
                   <option key={calendar.id} value={calendar.id}>
                     {calendar.name}
@@ -146,9 +142,9 @@ export default function SearchBar({
               </select>
             </label>
             <label className="block text-xs">
-              <span className="mb-1 block text-neutral-400">Desde</span>
+              <span className="mb-1 block text-neutral-400">{t("Desde")}</span>
               <input
-                aria-label="Desde"
+                aria-label={t("Desde")}
                 className="w-full rounded border border-neutral-600 bg-neutral-950 px-2 py-1"
                 onChange={(event) => setStart(event.target.value)}
                 type="date"
@@ -156,9 +152,9 @@ export default function SearchBar({
               />
             </label>
             <label className="block text-xs">
-              <span className="mb-1 block text-neutral-400">Hasta</span>
+              <span className="mb-1 block text-neutral-400">{t("Hasta")}</span>
               <input
-                aria-label="Hasta"
+                aria-label={t("Hasta")}
                 className="w-full rounded border border-neutral-600 bg-neutral-950 px-2 py-1"
                 onChange={(event) => setEnd(event.target.value)}
                 type="date"
@@ -168,30 +164,32 @@ export default function SearchBar({
           </div>
 
           {start !== end && !completeRange ? (
-            <p className="text-xs text-amber-400">Completa «Desde» y «Hasta» para filtrar.</p>
+            <p className="text-xs text-amber-400">
+              {t("Completa «Desde» y «Hasta» para filtrar.")}
+            </p>
           ) : null}
 
           <div aria-live="polite" className="max-h-[60vh] space-y-3 overflow-y-auto text-sm">
             {searchQuery.isFetching ? (
               <p className="text-xs text-neutral-500" role="status">
-                Buscando…
+                {t("Buscando…")}
               </p>
             ) : null}
 
             {searchQuery.isError ? (
               <p className="text-xs text-red-400" role="alert">
-                No se pudo buscar: {errorMessage(searchQuery.error)}
+                {t("No se pudo buscar:")} {errorMessage(searchQuery.error)}
               </p>
             ) : null}
 
             {empty && !searchQuery.isFetching ? (
-              <p className="text-xs text-neutral-500">Sin resultados.</p>
+              <p className="text-xs text-neutral-500">{t("Sin resultados.")}</p>
             ) : null}
 
             {results && results.events.length > 0 ? (
-              <section aria-label="Eventos encontrados">
+              <section aria-label={t("Eventos encontrados")}>
                 <h3 className="mb-1 text-xs font-semibold tracking-wide text-neutral-400 uppercase">
-                  Eventos
+                  {t("Eventos")}
                 </h3>
                 <ul className="space-y-1">
                   {results.events.map((event) => {
@@ -213,7 +211,7 @@ export default function SearchBar({
                             <span className="block text-[10px] text-neutral-500">
                               {eventStartLabel(event, timezone)}
                               {calendar ? ` · ${calendar.name}` : ""}
-                              {event.recurring ? " · Serie" : ""}
+                              {event.recurring ? ` · ${t("Serie")}` : ""}
                             </span>
                           </span>
                         </button>
@@ -225,9 +223,9 @@ export default function SearchBar({
             ) : null}
 
             {results && results.tasks.length > 0 ? (
-              <section aria-label="Tareas encontradas">
+              <section aria-label={t("Tareas encontradas")}>
                 <h3 className="mb-1 text-xs font-semibold tracking-wide text-neutral-400 uppercase">
-                  Tareas
+                  {t("Tareas")}
                 </h3>
                 <ul className="space-y-1">
                   {results.tasks.map((task) => {
@@ -247,9 +245,17 @@ export default function SearchBar({
                           <span className="min-w-0 flex-1">
                             <span className="block truncate">{task.title}</span>
                             <span className="block text-[10px] text-neutral-500">
-                              {task.dueLocal ? `Vence ${task.dueLocal}` : "Sin vencimiento"}
+                              {task.dueLocal
+                                ? t("Vence {date}", { date: task.dueLocal })
+                                : t("Sin vencimiento")}
                               {" · "}
-                              {TASK_STATUS_LABELS[task.status] ?? task.status}
+                              {t(
+                                task.status === "completed"
+                                  ? "Completada"
+                                  : task.status === "cancelled"
+                                    ? "Cancelada"
+                                    : "Pendiente",
+                              )}
                               {calendar ? ` · ${calendar.name}` : ""}
                             </span>
                           </span>
@@ -263,7 +269,7 @@ export default function SearchBar({
           </div>
 
           <button className="text-xs text-neutral-400 underline" onClick={close} type="button">
-            Cerrar búsqueda
+            {t("Cerrar búsqueda")}
           </button>
         </div>
       ) : null}

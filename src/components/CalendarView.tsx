@@ -20,6 +20,7 @@ import "@fullcalendar/react/themes/classic/theme.css";
 import type { RefObject } from "react";
 
 import { formatDateInZone, formatLocalDateTimeInZone } from "../lib/dates";
+import { useI18n, type Language } from "../lib/i18n";
 
 export type ViewEvent = {
   id: string;
@@ -39,6 +40,8 @@ type Props = {
   events: ViewEvent[];
   firstDay: number;
   timeZone: string;
+  language: Language;
+  timeFormat: string;
   onRangeChange: (startUtc: string, endUtc: string) => void;
   onSelect: (start: string, end: string, allDay: boolean) => void;
   onEventClick: (id: string) => void;
@@ -67,11 +70,14 @@ export default function CalendarView({
   events,
   firstDay,
   timeZone,
+  language,
+  timeFormat,
   onRangeChange,
   onSelect,
   onEventClick,
   onEventChange,
 }: Props) {
+  const { t } = useI18n();
   function handleSelect(info: DateSelectInfo) {
     const start = info.allDay
       ? formatDateInZone(info.start, timeZone)
@@ -122,12 +128,12 @@ export default function CalendarView({
   }
 
   return (
-    <div className="h-full min-h-[36rem]">
+    <div className="h-[70vh] min-h-[24rem] md:h-full md:min-h-[36rem]">
       <FullCalendar
         ref={calendarRef}
         plugins={[dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin, classicThemePlugin]}
-        initialView="dayGridMonth"
-        locale={esLocale}
+        initialView={window.innerWidth < 700 ? "listMonth" : "dayGridMonth"}
+        locale={language === "en" ? undefined : esLocale}
         firstDay={firstDay}
         timeZone={timeZone}
         headerToolbar={{
@@ -135,7 +141,7 @@ export default function CalendarView({
           center: "title",
           right: "dayGridMonth,timeGridWeek,timeGridDay,listMonth",
         }}
-        allDayText="Todo el día"
+        allDayText={t("Todo el día")}
         height="100%"
         selectable
         selectMirror
@@ -146,7 +152,7 @@ export default function CalendarView({
         eventTimeFormat={{
           hour: "2-digit",
           minute: "2-digit",
-          hour12: false,
+          hour12: timeFormat === "12h",
         }}
         events={events}
         datesSet={handleDatesSet}

@@ -58,7 +58,12 @@ function installTauriMock() {
     onboarded: false,
     timezone: "America/Mexico_City",
     weekStart: 1,
+    timeFormat: "24h",
+    theme: "dark",
+    language: "es",
+    defaultCalendarId: null as string | null,
     calendars: [] as Calendar[],
+    backups: [] as Array<{ name: string; createdAt: string; sizeBytes: number }>,
     events: [] as EventRow[],
     tasks: [] as TaskRow[],
     sequence: 1,
@@ -67,7 +72,14 @@ function installTauriMock() {
   const bootstrap = () => ({
     needsOnboarding: !state.onboarded,
     calendars: state.calendars,
-    settings: { timezone: state.timezone, weekStart: state.weekStart },
+    settings: {
+      timezone: state.timezone,
+      weekStart: state.weekStart,
+      timeFormat: state.timeFormat,
+      theme: state.theme,
+      language: state.language,
+      defaultCalendarId: state.defaultCalendarId,
+    },
   });
 
   const nextId = (prefix: string) => `${prefix}-${state.sequence++}`;
@@ -92,21 +104,23 @@ function installTauriMock() {
             name: "Tempora",
             version: "0.1.0",
             dbReady: true,
-            schemaVersion: 5,
+            schemaVersion: 6,
           };
         case "complete_onboarding":
           state.onboarded = true;
           state.timezone = String(args.timezone ?? state.timezone);
           state.weekStart = Number(args.weekStart ?? state.weekStart);
           if (state.calendars.length === 0) {
-            state.calendars.push({
+            const calendar = {
               id: nextId("cal"),
               name: "Personal",
               color: "#4f46e5",
               visible: true,
               isDefault: true,
               sortOrder: 0,
-            });
+            };
+            state.calendars.push(calendar);
+            state.defaultCalendarId = calendar.id;
           }
           return bootstrap();
         case "create_calendar": {
@@ -140,7 +154,24 @@ function installTauriMock() {
         case "update_settings":
           state.timezone = String(args.timezone ?? state.timezone);
           state.weekStart = Number(args.weekStart ?? state.weekStart);
-          return { timezone: state.timezone, weekStart: state.weekStart };
+          state.timeFormat = String(args.timeFormat ?? state.timeFormat);
+          state.theme = String(args.theme ?? state.theme);
+          state.language = String(args.language ?? state.language);
+          state.defaultCalendarId = args.defaultCalendarId
+            ? String(args.defaultCalendarId)
+            : state.defaultCalendarId;
+          return bootstrap().settings;
+        case "list_backups":
+          return state.backups;
+        case "create_backup": {
+          const backup = {
+            name: `tempora-${state.backups.length + 1}.db`,
+            createdAt: "2026-12-12T10:00:00Z",
+            sizeBytes: 4096,
+          };
+          state.backups.push(backup);
+          return backup;
+        }
         case "list_events":
           return state.events.filter((event) => {
             if (event.allDay) {
@@ -446,6 +477,21 @@ test("crea una tarea, la superpone y la completa", async ({ page }) => {
   });
   await page.getByRole("button", { name: /Pagar renta/ }).click();
   await expect(page.getByRole("dialog", { name: "Editar tarea" })).toBeVisible();
+});
+
+test("cambia idioma y crea una copia desde ajustes", async ({ page }) => {
+  await page.addInitScript(installTauriMock);
+  await page.goto("/");
+
+  await page.getByRole("button", { name: "Empezar" }).click();
+  await page.getByRole("button", { name: "Ajustes" }).click();
+  await page.getByLabel("Idioma").selectOption("en");
+  await page.getByRole("button", { name: "Guardar ajustes" }).click();
+
+  await expect(page.getByRole("button", { name: "New event" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  await page.getByRole("button", { name: "Create backup" }).click();
+  await expect(page.getByText(/4.0 KB/)).toBeVisible();
 });
 
 test("la búsqueda ignora acentos y no devuelve resultados obsoletos", async ({ page }) => {

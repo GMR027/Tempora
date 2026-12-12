@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import type { Calendar, Task_Serialize as Task } from "../bindings";
 import { formatDateInZone } from "../lib/dates";
+import { useI18n } from "../lib/i18n";
 
 type Props = {
   tasks: Task[];
@@ -32,6 +33,7 @@ export default function TaskPanel({
   onToggle,
   onRetry,
 }: Props) {
+  const { t } = useI18n();
   const [showFinished, setShowFinished] = useState(false);
   const today = formatDateInZone(new Date(), timezone);
   const calendarsById = new Map(calendars.map((calendar) => [calendar.id, calendar]));
@@ -41,17 +43,17 @@ export default function TaskPanel({
   const pendingCount = tasks.filter((task) => task.status === "pending").length;
 
   return (
-    <section aria-label="Tareas" className="space-y-2 border-t border-neutral-800 pt-4">
+    <section aria-label={t("Tareas")} className="space-y-2 border-t border-neutral-800 pt-4">
       <div className="flex items-center justify-between">
         <h2 className="text-sm font-medium">
-          Tareas <span className="text-neutral-500">({pendingCount})</span>
+          {t("Tareas")} <span className="text-neutral-500">({pendingCount})</span>
         </h2>
         <button
           className="rounded border border-neutral-600 px-2 py-1 text-xs"
           onClick={onCreate}
           type="button"
         >
-          Nueva tarea
+          {t("Nueva tarea")}
         </button>
       </div>
 
@@ -61,29 +63,29 @@ export default function TaskPanel({
           onChange={(event) => setShowFinished(event.target.checked)}
           type="checkbox"
         />
-        Mostrar terminadas
+        {t("Mostrar terminadas")}
       </label>
 
       {error ? (
         <p className="text-xs text-red-400" role="alert">
-          No se pudieron cargar las tareas: {error}{" "}
+          {t("No se pudieron cargar las tareas:")} {error}{" "}
           {onRetry ? (
             <button className="underline" onClick={onRetry} type="button">
-              Reintentar
+              {t("Reintentar")}
             </button>
           ) : null}
         </p>
       ) : null}
 
-      {loading ? <p className="text-xs text-neutral-500">Cargando tareas…</p> : null}
+      {loading ? <p className="text-xs text-neutral-500">{t("Cargando tareas…")}</p> : null}
 
       {!loading && visibleTasks.length === 0 ? (
         <p className="text-xs text-neutral-500">
-          {showFinished ? "No hay tareas." : "No hay tareas pendientes."}
+          {showFinished ? t("No hay tareas.") : t("No hay tareas pendientes.")}
         </p>
       ) : null}
 
-      <ul aria-label="Lista de tareas" className="space-y-1">
+      <ul aria-label={t("Lista de tareas")} className="space-y-1">
         {visibleTasks.map((task) => {
           const calendar = calendarsById.get(task.calendarId);
           const overdue =
@@ -98,10 +100,10 @@ export default function TaskPanel({
                 <input
                   aria-label={
                     task.status === "completed"
-                      ? `Reabrir ${task.title}`
+                      ? t("Reabrir {name}", { name: task.title })
                       : task.status === "cancelled"
-                        ? `Tarea cancelada: ${task.title}`
-                        : `Completar ${task.title}`
+                        ? t("Tarea cancelada: {name}", { name: task.title })
+                        : t("Completar {name}", { name: task.title })
                   }
                   checked={task.status === "completed"}
                   className="mt-1"
@@ -132,14 +134,17 @@ export default function TaskPanel({
                     ) : null}
                     {task.dueLocal ? (
                       <span className={overdue ? "text-red-400" : undefined}>
-                        {overdue ? "Atrasada · " : ""}
-                        {task.dueLocal}
+                        {overdue ? t("Atrasada · {date}", { date: task.dueLocal }) : task.dueLocal}
                       </span>
                     ) : null}
                     {task.priority > 0 ? (
-                      <span>Prioridad {PRIORITY_LABELS[task.priority] ?? task.priority}</span>
+                      <span>
+                        {t("Prioridad {priority}", {
+                          priority: t(PRIORITY_LABELS[task.priority] ?? String(task.priority)),
+                        })}
+                      </span>
                     ) : null}
-                    {task.status === "cancelled" ? <span>Cancelada</span> : null}
+                    {task.status === "cancelled" ? <span>{t("Cancelada")}</span> : null}
                   </div>
                 </div>
               </div>

@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { CALENDAR_COLORS } from "../lib/app";
+import { useI18n } from "../lib/i18n";
 
 type Props = {
   initialName?: string;
@@ -21,6 +22,7 @@ export default function CalendarForm({
   onSubmit,
   onCancel,
 }: Props) {
+  const { t } = useI18n();
   const [name, setName] = useState(initialName);
   const [color, setColor] = useState(initialColor);
 
@@ -41,9 +43,9 @@ export default function CalendarForm({
       onSubmit={handleSubmit}
     >
       <label className="block text-xs text-neutral-300">
-        Nombre
+        {t("Nombre")}
         <input
-          aria-label="Nombre"
+          aria-label={t("Nombre")}
           autoFocus
           className="mt-1 w-full rounded border border-neutral-600 bg-neutral-900 px-2 py-1.5 text-sm text-neutral-100"
           maxLength={80}
@@ -55,7 +57,7 @@ export default function CalendarForm({
       </label>
 
       <fieldset>
-        <legend className="text-xs text-neutral-300">Color</legend>
+        <legend className="text-xs text-neutral-300">{t("Color")}</legend>
         <div className="mt-1 flex flex-wrap gap-2">
           {CALENDAR_COLORS.map((value) => (
             <label
@@ -92,14 +94,14 @@ export default function CalendarForm({
           disabled={busy}
           type="submit"
         >
-          {busy ? "Guardando…" : submitLabel}
+          {busy ? t("Guardando…") : t(submitLabel)}
         </button>
         <button
           className="rounded border border-neutral-600 px-3 py-1.5 text-xs text-neutral-300"
           onClick={onCancel}
           type="button"
         >
-          Cancelar
+          {t("Cancelar")}
         </button>
       </div>
     </form>

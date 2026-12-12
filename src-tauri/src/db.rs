@@ -8,7 +8,7 @@ use std::path::Path;
 use rusqlite::Connection;
 
 /// Última versión de esquema que conoce esta build.
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001_init.sql")),
@@ -16,6 +16,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (3, include_str!("../migrations/0003_events.sql")),
     (4, include_str!("../migrations/0004_recurrence.sql")),
     (5, include_str!("../migrations/0005_tasks_search.sql")),
+    (6, include_str!("../migrations/0006_portability.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -163,7 +164,7 @@ mod tests {
             )
             .expect("leer schema_version");
         assert_eq!(value, SCHEMA_VERSION.to_string());
-        assert_eq!(value, "5");
+        assert_eq!(value, "6");
     }
 
     #[test]
@@ -208,7 +209,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("versión v2");
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
         for table in ["calendars", "events", "tasks"] {
             let exists: i64 = conn
                 .query_row(
@@ -345,6 +346,74 @@ mod tests {
     }
 
     #[test]
+    fn migracion_v5_a_v6_conserva_eventos_y_tareas() {
+        let mut conn = memory();
+        apply_migrations(&mut conn, &MIGRATIONS[..5]).expect("migrar a v5");
+        conn.execute(
+            "INSERT INTO users (id, display_name, created_at, updated_at)
+             VALUES ('u1', 'Local', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .expect("usuario");
+        conn.execute(
+            "INSERT INTO calendars
+                (id, user_id, name, color, visible, is_default, sort_order, created_at, updated_at)
+             VALUES ('c1', 'u1', 'Personal', '#4f46e5', 1, 1, 0,
+                     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .expect("calendario");
+        conn.execute(
+            "INSERT INTO events
+                (id, user_id, calendar_id, title, start_utc, end_utc, start_local, end_local,
+                 timezone, all_day, status, created_at, updated_at)
+             VALUES ('e1', 'u1', 'c1', 'Evento F4',
+                     '2026-12-14T16:00:00Z', '2026-12-14T17:00:00Z',
+                     '2026-12-14T10:00:00', '2026-12-14T11:00:00',
+                     'America/Mexico_City', 0, 'confirmed',
+                     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .expect("evento");
+        conn.execute(
+            "INSERT INTO tasks
+                (id, user_id, calendar_id, title, description, status, priority,
+                 due_local, created_at, updated_at)
+             VALUES ('t1', 'u1', 'c1', 'Tarea F4', '', 'pending', 1, '2026-12-20',
+                     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .expect("tarea");
+
+        apply_migrations(&mut conn, MIGRATIONS).expect("migrar a v6");
+
+        let events: i64 = conn
+            .query_row("SELECT count(*) FROM events", [], |row| row.get(0))
+            .expect("eventos");
+        let tasks: i64 = conn
+            .query_row("SELECT count(*) FROM tasks", [], |row| row.get(0))
+            .expect("tareas");
+        assert_eq!(events, 1);
+        assert_eq!(tasks, 1);
+        let uid: Option<String> = conn
+            .query_row("SELECT uid FROM events WHERE id = 'e1'", [], |row| {
+                row.get(0)
+            })
+            .expect("uid evento");
+        assert!(uid.is_none());
+        for index in ["idx_events_uid", "idx_tasks_uid"] {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = ?1",
+                    [index],
+                    |row| row.get(0),
+                )
+                .expect("índice uid");
+            assert_eq!(exists, 1, "falta {index}");
+        }
+    }
+
+    #[test]
     fn migracion_v2_a_v4_conserva_calendarios() {
         let mut conn = memory();
         apply_migrations(&mut conn, &MIGRATIONS[..2]).expect("migrar a v2");
@@ -447,7 +516,7 @@ mod tests {
             error,
             DbError::DatabaseNewer {
                 found: 99,
-                supported: 5
+                supported: 6
             }
         ));
 
@@ -485,7 +554,7 @@ mod tests {
             error,
             DbError::DatabaseNewer {
                 found: 99,
-                supported: 5
+                supported: 6
             }
         ));
     }

@@ -1,27 +1,54 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { useEffect } from "react";
 
-import { commands } from "./bindings";
+import { commands, type Bootstrap } from "./bindings";
 import AppShell from "./components/AppShell";
 import Onboarding from "./components/Onboarding";
 import { bootstrapQueryKey, errorMessage } from "./lib/app";
+import { I18nProvider, useI18n } from "./lib/i18n";
 
 /**
- * F1 · Calendarios y armazón.
- *
- * Carga el estado inicial desde Rust: si falta el onboarding lo muestra; si no,
- * el armazón con la barra lateral y el lienzo vacío. Los estilos son mínimos a
- * propósito hasta F9.
+ * Carga el estado inicial desde Rust y aplica el idioma configurado.
  */
 export default function App() {
   const bootstrap = useQuery({
     queryKey: bootstrapQueryKey,
     queryFn: () => commands.bootstrap(),
   });
+  const language = bootstrap.data?.settings.language === "en" ? "en" : "es";
+  const theme = bootstrap.data?.settings.theme ?? "dark";
+
+  useEffect(() => {
+    const media =
+      typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-color-scheme: light)")
+        : null;
+    const apply = () => {
+      const resolved = theme === "system" ? (media?.matches ? "light" : "dark") : theme;
+      document.documentElement.dataset.theme = resolved;
+      document.documentElement.style.colorScheme = resolved;
+    };
+    apply();
+    if (theme === "system" && media) {
+      media.addEventListener("change", apply);
+      return () => media.removeEventListener("change", apply);
+    }
+  }, [theme]);
+
+  return (
+    <I18nProvider language={language}>
+      <AppBody bootstrap={bootstrap} />
+    </I18nProvider>
+  );
+}
+
+function AppBody({ bootstrap }: { bootstrap: UseQueryResult<Bootstrap> }) {
+  const { t } = useI18n();
 
   if (bootstrap.isPending) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-neutral-950 text-neutral-400">
-        <p role="status">Preparando Tempora…</p>
+        <p role="status">{t("Preparando Tempora…")}</p>
       </main>
     );
   }
@@ -30,7 +57,7 @@ export default function App() {
     return (
       <main className="flex min-h-screen items-center justify-center bg-neutral-950 px-6 text-neutral-100">
         <div className="max-w-md space-y-4 text-center">
-          <h1 className="text-xl font-semibold">No se pudo abrir Tempora</h1>
+          <h1 className="text-xl font-semibold">{t("No se pudo abrir Tempora")}</h1>
           <p className="text-sm text-red-400" role="alert">
             {errorMessage(bootstrap.error)}
           </p>
@@ -39,7 +66,7 @@ export default function App() {
             onClick={() => bootstrap.refetch()}
             type="button"
           >
-            Reintentar
+            {t("Reintentar")}
           </button>
         </div>
       </main>
@@ -51,7 +78,18 @@ export default function App() {
       <Onboarding
         initial={bootstrap.data.settings}
         onDone={() => bootstrap.refetch()}
-        onSubmit={(timezone, weekStart) => commands.completeOnboarding(timezone, weekStart)}
+        onSubmit={async (timezone, weekStart, language) => {
+          const state = await commands.completeOnboarding(timezone, weekStart);
+          await commands.updateSettings(
+            timezone,
+            weekStart,
+            state.settings.timeFormat,
+            state.settings.theme,
+            language,
+            state.settings.defaultCalendarId,
+          );
+          return state;
+        }}
       />
     );
   }

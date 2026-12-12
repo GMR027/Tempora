@@ -6,6 +6,9 @@ use rusqlite::Connection;
 use tauri::State;
 
 use crate::AppState;
+use crate::backup::{self, BackupInfo};
+use crate::db;
+use crate::ical::{self, ImportReport};
 use crate::models::{
     Bootstrap, Calendar, Event, EventInput, SearchResults, Settings, Task, TaskInput,
 };
@@ -60,7 +63,15 @@ impl From<ServiceError> for ApiError {
             | ServiceError::InvalidTaskStatus
             | ServiceError::InvalidTaskPriority
             | ServiceError::InvalidTaskDue
-            | ServiceError::InvalidSearchDate => "invalid_input",
+            | ServiceError::InvalidSearchDate
+            | ServiceError::InvalidTimeFormat
+            | ServiceError::InvalidTheme
+            | ServiceError::InvalidLanguage
+            | ServiceError::InvalidIcs(_)
+            | ServiceError::IcsTooLarge
+            | ServiceError::InvalidBackupName => "invalid_input",
+            ServiceError::BackupNotFound => "not_found",
+            ServiceError::InvalidBackup => "conflict",
             ServiceError::NotOnboarded => "not_onboarded",
             ServiceError::CalendarNotFound
             | ServiceError::EventNotFound
@@ -183,13 +194,26 @@ pub fn delete_calendar(state: State<'_, AppState>, id: String) -> Result<(), Api
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn update_settings(
     state: State<'_, AppState>,
     timezone: String,
     week_start: i32,
+    time_format: String,
+    theme: String,
+    language: String,
+    default_calendar_id: Option<String>,
 ) -> Result<Settings, ApiError> {
     with_db(state, |conn| {
-        service::update_settings(conn, &timezone, week_start)
+        service::update_settings(
+            conn,
+            &timezone,
+            week_start,
+            &time_format,
+            &theme,
+            &language,
+            default_calendar_id.as_deref(),
+        )
     })
 }
 
@@ -245,6 +269,96 @@ pub fn delete_event_occurrence(
 #[tauri::command]
 pub fn delete_event(state: State<'_, AppState>, id: String) -> Result<(), ApiError> {
     with_db(state, |conn| service::delete_event(conn, &id))
+}
+
+fn backups_directory(state: &AppState) -> Result<std::path::PathBuf, ApiError> {
+    state
+        .db_path
+        .as_ref()
+        .map(|path| backup::backup_dir(path))
+        .ok_or_else(|| ApiError::internal("La ruta de la base de datos no está disponible."))
+}
+
+#[tauri::command]
+pub fn list_backups(state: State<'_, AppState>) -> Result<Vec<BackupInfo>, ApiError> {
+    backup::list_backups(&backups_directory(&state)?).map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub fn create_backup(state: State<'_, AppState>) -> Result<BackupInfo, ApiError> {
+    let directory = backups_directory(&state)?;
+    with_db(state, |conn| {
+        backup::create_backup(conn, &directory, "tempora")
+    })
+}
+
+#[tauri::command]
+pub fn restore_backup(state: State<'_, AppState>, name: String) -> Result<Bootstrap, ApiError> {
+    let directory = backups_directory(&state)?;
+    let database_path = state
+        .db_path
+        .clone()
+        .ok_or_else(|| ApiError::internal("La ruta de la base de datos no está disponible."))?;
+    let backup_path = backup::resolve_backup(&directory, &name)?;
+    backup::validate_backup(&backup_path)?;
+
+    let mut guard = state
+        .db
+        .lock()
+        .map_err(|_| ApiError::internal("la base de datos está bloqueada"))?;
+    let conn = guard
+        .as_ref()
+        .ok_or_else(|| ApiError::internal("La base de datos no está disponible."))?;
+    backup::create_backup(conn, &directory, "pre-restore")?;
+    let current = guard.take();
+    drop(current);
+
+    match backup::restore_database(&backup_path, &database_path) {
+        Ok(conn) => {
+            let state = service::bootstrap(&conn).map_err(ApiError::from)?;
+            *guard = Some(conn);
+            Ok(state)
+        }
+        Err(error) => {
+            if let Ok(conn) = db::open(&database_path) {
+                *guard = Some(conn);
+            }
+            Err(ApiError::from(error))
+        }
+    }
+}
+
+#[tauri::command]
+pub fn import_ics_file(
+    state: State<'_, AppState>,
+    path: String,
+    calendar_id: String,
+    timezone: String,
+) -> Result<ImportReport, ApiError> {
+    let metadata = std::fs::metadata(&path)
+        .map_err(|_| ApiError::internal("No se pudo leer el archivo iCalendar."))?;
+    if metadata.len() > 10 * 1024 * 1024 {
+        return Err(ApiError::from(ServiceError::IcsTooLarge));
+    }
+    let content = std::fs::read_to_string(&path)
+        .map_err(|_| ApiError::internal("No se pudo leer el archivo iCalendar."))?;
+    with_db(state, |conn| {
+        ical::import_ics(conn, &content, &calendar_id, &timezone)
+    })
+}
+
+#[tauri::command]
+pub fn export_ics_file(
+    state: State<'_, AppState>,
+    path: String,
+    calendar_id: String,
+    timezone: String,
+) -> Result<(), ApiError> {
+    let content = with_db(state, |conn| {
+        ical::export_ics(conn, &calendar_id, &timezone)
+    })?;
+    std::fs::write(&path, content)
+        .map_err(|_| ApiError::internal("No se pudo escribir el archivo iCalendar."))
 }
 
 #[tauri::command]
@@ -315,6 +429,8 @@ mod tests {
     use tauri::webview::InvokeRequest;
 
     use super::*;
+    use crate::backup::BackupInfo;
+    use crate::ical::ImportReport;
     use crate::models::{Bootstrap, Calendar, Event, SearchResults, Task};
 
     fn test_state() -> AppState {
@@ -336,6 +452,7 @@ mod tests {
         AppState {
             db: Mutex::new(Some(conn)),
             startup_error: None,
+            db_path: Some(path),
         }
     }
 
@@ -357,6 +474,11 @@ mod tests {
                 update_event_occurrence,
                 delete_event_occurrence,
                 delete_event,
+                list_backups,
+                create_backup,
+                restore_backup,
+                import_ics_file,
+                export_ics_file,
                 list_tasks,
                 create_task,
                 update_task,
@@ -445,7 +567,7 @@ mod tests {
 
         let info: AppInfo = call(&webview, "app_info", json!({})).expect("app_info");
         assert!(info.db_ready);
-        assert_eq!(info.schema_version, 5);
+        assert_eq!(info.schema_version, 6);
     }
 
     #[test]
@@ -718,10 +840,99 @@ mod tests {
     }
 
     #[test]
+    fn comandos_de_portabilidad_funcionan_por_ipc() {
+        let app = build_app(test_state());
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("crear webview");
+
+        let state: Bootstrap = call(
+            &webview,
+            "complete_onboarding",
+            json!({ "timezone": "America/Mexico_City", "weekStart": 1 }),
+        )
+        .expect("onboarding");
+        let calendar_id = state.calendars[0].id.clone();
+
+        let event: Event = call(
+            &webview,
+            "create_event",
+            json!({
+                "input": {
+                    "calendarId": calendar_id,
+                    "title": "Evento portable",
+                    "description": "Sala",
+                    "location": "Oficina",
+                    "url": "",
+                    "start": "2026-12-14T10:00",
+                    "end": "2026-12-14T11:00",
+                    "allDay": false,
+                    "timezone": "America/Mexico_City",
+                    "status": "confirmed"
+                }
+            }),
+        )
+        .expect("crear evento");
+
+        let path =
+            std::env::temp_dir().join(format!("tempora-portability-{}.ics", std::process::id()));
+        let _: Value = call(
+            &webview,
+            "export_ics_file",
+            json!({
+                "path": path.to_string_lossy(),
+                "calendarId": calendar_id,
+                "timezone": "America/Mexico_City"
+            }),
+        )
+        .expect("exportar");
+        let content = std::fs::read_to_string(&path).expect("leer ICS");
+        assert!(content.contains("BEGIN:VEVENT"));
+        assert!(content.contains("Evento portable"));
+
+        let report: ImportReport = call(
+            &webview,
+            "import_ics_file",
+            json!({
+                "path": path.to_string_lossy(),
+                "calendarId": calendar_id,
+                "timezone": "America/Mexico_City"
+            }),
+        )
+        .expect("importar");
+        assert_eq!(report.events_updated, 1);
+
+        let backup: BackupInfo = call(&webview, "create_backup", json!({})).expect("backup");
+        assert!(backup.size_bytes > 0);
+        let backups: Vec<BackupInfo> = call(&webview, "list_backups", json!({})).expect("listar");
+        assert_eq!(backups.len(), 1);
+
+        let _: Value = call(&webview, "delete_event", json!({ "id": event.id })).expect("borrar");
+        let restored: Bootstrap =
+            call(&webview, "restore_backup", json!({ "name": backup.name })).expect("restaurar");
+        assert_eq!(restored.calendars.len(), 1);
+        let events: Vec<Event> = call(
+            &webview,
+            "list_events",
+            json!({
+                "rangeStart": "2026-12-01T00:00:00Z",
+                "rangeEnd": "2027-01-01T00:00:00Z",
+                "timezone": "America/Mexico_City"
+            }),
+        )
+        .expect("listar tras restaurar");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].title, "Evento portable");
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn la_falta_de_base_devuelve_error_interno_sin_detalles() {
         let app = build_app(AppState {
             db: Mutex::new(None),
             startup_error: Some("detalle interno".into()),
+            db_path: None,
         });
         let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
             .build()

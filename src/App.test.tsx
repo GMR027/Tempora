@@ -31,6 +31,11 @@ const api = vi.hoisted(() => ({
   setTaskStatus: vi.fn(),
   deleteTask: vi.fn(),
   search: vi.fn(),
+  listBackups: vi.fn(),
+  createBackup: vi.fn(),
+  restoreBackup: vi.fn(),
+  importIcsFile: vi.fn(),
+  exportIcsFile: vi.fn(),
 }));
 
 vi.mock("./bindings", () => ({ commands: api }));
@@ -92,13 +97,27 @@ const work: Calendar = {
 const ready: Bootstrap = {
   needsOnboarding: false,
   calendars: [personal, work],
-  settings: { timezone: "America/Mexico_City", weekStart: 1 },
+  settings: {
+    timezone: "America/Mexico_City",
+    weekStart: 1,
+    timeFormat: "24h",
+    theme: "dark",
+    language: "es",
+    defaultCalendarId: "c-personal",
+  },
 };
 
 const onboarding: Bootstrap = {
   needsOnboarding: true,
   calendars: [],
-  settings: { timezone: "UTC", weekStart: 1 },
+  settings: {
+    timezone: "UTC",
+    weekStart: 1,
+    timeFormat: "24h",
+    theme: "dark",
+    language: "es",
+    defaultCalendarId: null,
+  },
 };
 
 const series: CalendarEvent = {
@@ -223,6 +242,13 @@ describe("App F1", () => {
     );
     api.deleteTask.mockResolvedValue(null);
     api.search.mockResolvedValue({ events: [], tasks: [] });
+    api.listBackups.mockResolvedValue([]);
+    api.createBackup.mockResolvedValue({
+      name: "tempora-1.db",
+      createdAt: "2026-12-12T10:00:00Z",
+      sizeBytes: 1024,
+    });
+    api.updateSettings.mockResolvedValue(ready.settings);
   });
 
   it("muestra el estado de carga", () => {
@@ -648,6 +674,57 @@ describe("App F1", () => {
     await user.keyboard("{Control>}k{/Control}");
 
     expect(screen.getByLabelText("Buscar")).toHaveFocus();
+  });
+
+  it("muestra la interfaz en inglés cuando está configurado", async () => {
+    api.bootstrap.mockResolvedValue({
+      ...ready,
+      settings: { ...ready.settings, language: "en" },
+    });
+    renderApp();
+
+    expect(await screen.findByRole("button", { name: "New event" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Calendars" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Settings" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: /Tasks/ })).toBeVisible();
+  });
+
+  it("abre ajustes, guarda formato e idioma", async () => {
+    const user = userEvent.setup();
+    renderApp();
+
+    await user.click(await screen.findByRole("button", { name: "Ajustes" }));
+    expect(screen.getByRole("dialog", { name: "Ajustes" })).toBeVisible();
+    await user.selectOptions(screen.getByLabelText("Formato de hora"), "12h");
+    await user.selectOptions(screen.getByLabelText("Idioma"), "en");
+    await user.click(screen.getByRole("button", { name: "Guardar ajustes" }));
+
+    await waitFor(() => {
+      expect(api.updateSettings).toHaveBeenCalledWith(
+        "America/Mexico_City",
+        1,
+        "12h",
+        "dark",
+        "en",
+        "c-personal",
+      );
+    });
+  });
+
+  it("lista y crea copias de seguridad desde ajustes", async () => {
+    api.listBackups.mockResolvedValue([
+      { name: "tempora-1.db", createdAt: "2026-12-12T10:00:00Z", sizeBytes: 1024 },
+    ]);
+    const user = userEvent.setup();
+    renderApp();
+
+    await user.click(await screen.findByRole("button", { name: "Ajustes" }));
+    expect(await screen.findByText(/1.0 KB/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Crear copia" }));
+
+    await waitFor(() => {
+      expect(api.createBackup).toHaveBeenCalled();
+    });
   });
 
   it("pide confirmación antes de eliminar y muestra el error del último calendario", async () => {

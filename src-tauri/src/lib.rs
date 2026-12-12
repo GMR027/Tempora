@@ -1,10 +1,13 @@
 //! Punto de entrada del núcleo Rust de Tempora.
 
+mod backup;
 mod commands;
 mod db;
+mod ical;
 mod models;
 mod service;
 
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 use rusqlite::Connection;
@@ -15,6 +18,7 @@ use tauri::Manager;
 pub struct AppState {
     pub db: Mutex<Option<Connection>>,
     pub startup_error: Option<String>,
+    pub db_path: Option<PathBuf>,
 }
 
 fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
@@ -33,6 +37,11 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::update_event_occurrence,
         commands::delete_event_occurrence,
         commands::delete_event,
+        commands::list_backups,
+        commands::create_backup,
+        commands::restore_backup,
+        commands::import_ics_file,
+        commands::export_ics_file,
         commands::list_tasks,
         commands::create_task,
         commands::update_task,
@@ -45,8 +54,9 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let (db, startup_error) = match app.path().app_data_dir() {
+            let (db, startup_error, db_path) = match app.path().app_data_dir() {
                 Ok(dir) => {
                     let path = dir.join("tempora.db");
                     match db::open(&path) {
@@ -54,23 +64,28 @@ pub fn run() {
                             if let Err(error) = service::repair_defaults(&mut conn) {
                                 eprintln!("[tempora] no se pudieron reparar calendarios: {error}");
                             }
-                            (Some(conn), None)
+                            let backups = backup::backup_dir(&path);
+                            if let Err(error) = backup::ensure_daily_backup(&conn, &backups) {
+                                eprintln!("[tempora] no se pudo crear el backup diario: {error}");
+                            }
+                            (Some(conn), None, Some(path))
                         }
                         Err(error) => {
                             eprintln!("[tempora] no se pudo abrir la base: {error}");
-                            (None, Some(error.to_string()))
+                            (None, Some(error.to_string()), None)
                         }
                     }
                 }
                 Err(error) => {
                     eprintln!("[tempora] no se pudo resolver el directorio de datos: {error}");
-                    (None, Some(error.to_string()))
+                    (None, Some(error.to_string()), None)
                 }
             };
 
             app.manage(AppState {
                 db: Mutex::new(db),
                 startup_error,
+                db_path,
             });
             Ok(())
         })

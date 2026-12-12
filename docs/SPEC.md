@@ -86,7 +86,7 @@ Reglas comunes a todas las tablas sincronizables:
 | `deleted_at` | TEXT NULL | Tombstone para sync/undo |
 | `origin` | TEXT | `local`, `import`, `sync` |
 
-Tablas previstas: `users`, `accounts`, `calendars`, `events`, `event_overrides`, `event_exdates`, `tasks`, `reminders`, `alarm_jobs`, `settings`, `search_index` (FTS5).
+Tablas previstas: `users`, `accounts`, `calendars`, `events`, `event_overrides`, `event_exdates`, `tasks`, `reminders`, `alarm_jobs`, `settings`, `search_index` (FTS5). `events.uid` y `tasks.uid` guardan el UID iCalendar para deduplicar importaciones.
 
 Fechas:
 
@@ -111,7 +111,6 @@ Implementados hasta F4:
 | `update_calendar` | Renombrar, recolorear y cambiar visibilidad |
 | `set_calendar_visible` | Mostrar u ocultar desde la barra lateral |
 | `delete_calendar` | Borrado lógico, protegiendo el último calendario |
-| `update_settings` | Zona horaria y primer día de la semana |
 | `list_events` | Eventos que solapan un rango UTC, con zona de visualización para todo el día |
 | `create_event` | Crear evento con calendario, fechas, zona y estado |
 | `update_event` | Editar evento |
@@ -124,6 +123,9 @@ Implementados hasta F4:
 | `set_task_status` | Completar, reabrir o cancelar una tarea |
 | `delete_task` | Borrado lógico de tarea |
 | `search` | Búsqueda agrupada de eventos y tareas con filtros de calendario y fechas |
+| `update_settings` | Zona, semana, formato 12/24 h, tema, idioma y calendario predeterminado |
+| `list_backups`, `create_backup`, `restore_backup` | Copias locales y restauración validada |
+| `import_ics_file`, `export_ics_file` | Import/export iCalendar con deduplicación por UID |
 
 Convenciones:
 
@@ -140,7 +142,7 @@ Pantallas de v1:
 2. **Editor de evento:** fechas y zonas, todo el día, recurrencia, recordatorios, calendario y categorías.
 3. **Editor de tarea (F4):** vencimiento, prioridad, estado y notas.
 4. **Búsqueda (F4):** resultados agrupados de eventos y tareas, con filtros de calendario y fechas.
-5. **Ajustes:** semana, 12/24 h, tema, idioma, calendario y aviso por defecto, backups, import/export.
+5. **Ajustes (F5):** semana, 12/24 h, tema, idioma, calendario predeterminado, backups e import/export `.ics`.
 6. **Widget Android:** hoy + 3 próximos.
 
 Accesibilidad desde el inicio: navegación por teclado, foco visible, contraste AA y etiquetas para lectores de pantalla.
@@ -155,10 +157,11 @@ Accesibilidad desde el inicio: navegación por teclado, foco visible, contraste 
 | Consulta de rango | < 50 ms con 10 000 eventos |
 | Búsqueda | < 200 ms con 10 000 entidades |
 | Notificación | ≤ 30 s de retraso en segundo plano |
-| Datos | Cero pérdida; escrituras transaccionales; backups verificados |
+| Datos | Cero pérdida; escrituras transaccionales; backups verificados y rotación de 7 copias |
 | Privacidad | Sin llamadas de red en v1; CSP restrictiva |
 | Accesibilidad | WCAG AA en flujos núcleo al cerrar F9 |
 | Cobertura | ≥ 90 % en recurrencia, ICS y alarmas; ≥ 75 % resto |
+| Portabilidad | Import/export `.ics` sin duplicados por UID; restauración validada |
 
 ## 9. Calidad y fases
 

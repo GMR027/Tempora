@@ -7,19 +7,24 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 /** Commands */
 export const commands = {
 	appInfo: (options?: InvokeOptions) => __TAURI_INVOKE<AppInfo>("app_info", undefined, options),
-	bootstrap: (options?: InvokeOptions) => __TAURI_INVOKE<Bootstrap>("bootstrap", undefined, options),
-	completeOnboarding: (timezone: string, weekStart: number, options?: InvokeOptions) => __TAURI_INVOKE<Bootstrap>("complete_onboarding", { timezone, weekStart }, options),
+	bootstrap: (options?: InvokeOptions) => __TAURI_INVOKE<Bootstrap_Serialize>("bootstrap", undefined, options),
+	completeOnboarding: (timezone: string, weekStart: number, options?: InvokeOptions) => __TAURI_INVOKE<Bootstrap_Serialize>("complete_onboarding", { timezone, weekStart }, options),
 	createCalendar: (name: string, color: string, options?: InvokeOptions) => __TAURI_INVOKE<Calendar>("create_calendar", { name, color }, options),
 	updateCalendar: (id: string, name: string, color: string, options?: InvokeOptions) => __TAURI_INVOKE<Calendar>("update_calendar", { id, name, color }, options),
 	setCalendarVisible: (id: string, visible: boolean, options?: InvokeOptions) => __TAURI_INVOKE<Calendar>("set_calendar_visible", { id, visible }, options),
 	deleteCalendar: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_calendar", { id }, options),
-	updateSettings: (timezone: string, weekStart: number, options?: InvokeOptions) => __TAURI_INVOKE<Settings>("update_settings", { timezone, weekStart }, options),
+	updateSettings: (timezone: string, weekStart: number, timeFormat: string, theme: string, language: string, defaultCalendarId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<Settings_Serialize>("update_settings", { timezone, weekStart, timeFormat, theme, language, defaultCalendarId }, options),
 	listEvents: (rangeStart: string, rangeEnd: string, timezone: string, options?: InvokeOptions) => __TAURI_INVOKE<Event_Serialize[]>("list_events", { rangeStart, rangeEnd, timezone }, options),
 	createEvent: (input: EventInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Event_Serialize>("create_event", { input }, options),
 	updateEvent: (id: string, input: EventInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Event_Serialize>("update_event", { id, input }, options),
 	updateEventOccurrence: (id: string, occurrenceId: string, input: EventInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Event_Serialize>("update_event_occurrence", { id, occurrenceId, input }, options),
 	deleteEventOccurrence: (id: string, occurrenceId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_event_occurrence", { id, occurrenceId }, options),
 	deleteEvent: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_event", { id }, options),
+	listBackups: (options?: InvokeOptions) => __TAURI_INVOKE<BackupInfo[]>("list_backups", undefined, options),
+	createBackup: (options?: InvokeOptions) => __TAURI_INVOKE<BackupInfo>("create_backup", undefined, options),
+	restoreBackup: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<Bootstrap_Serialize>("restore_backup", { name }, options),
+	importIcsFile: (path: string, calendarId: string, timezone: string, options?: InvokeOptions) => __TAURI_INVOKE<ImportReport>("import_ics_file", { path, calendarId, timezone }, options),
+	exportIcsFile: (path: string, calendarId: string, timezone: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("export_ics_file", { path, calendarId, timezone }, options),
 	listTasks: (options?: InvokeOptions) => __TAURI_INVOKE<Task_Serialize[]>("list_tasks", undefined, options),
 	createTask: (input: TaskInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Task_Serialize>("create_task", { input }, options),
 	updateTask: (id: string, input: TaskInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Task_Serialize>("update_task", { id, input }, options),
@@ -79,10 +84,24 @@ export type AppInfo = {
 	schemaVersion: number,
 };
 
-export type Bootstrap = {
+export type BackupInfo = {
+	name: string,
+	createdAt: string,
+	sizeBytes: number,
+};
+
+export type Bootstrap = Bootstrap_Serialize | Bootstrap_Deserialize;
+
+export type Bootstrap_Deserialize = {
 	needsOnboarding: boolean,
 	calendars: Calendar[],
-	settings: Settings,
+	settings: Settings_Deserialize,
+};
+
+export type Bootstrap_Serialize = {
+	needsOnboarding: boolean,
+	calendars: Calendar[],
+	settings: Settings_Serialize,
 };
 
 export type Calendar = {
@@ -122,6 +141,8 @@ export type EventInput_Deserialize = {
 	timezone: string,
 	status: string,
 	rrule?: string | null,
+	/**  UID del archivo iCalendar; se conserva al editar. */
+	uid?: string | null,
 };
 
 /**
@@ -142,6 +163,8 @@ export type EventInput_Serialize = {
 	timezone: string,
 	status: string,
 	rrule: string | null,
+	/**  UID del archivo iCalendar; se conserva al editar. */
+	uid: string | null,
 };
 
 export type Event_Deserialize = {
@@ -212,6 +235,15 @@ export type Event_Serialize = {
 	seriesStatus: string,
 };
 
+export type ImportReport = {
+	eventsCreated: number,
+	eventsUpdated: number,
+	tasksCreated: number,
+	tasksUpdated: number,
+	skipped: number,
+	errors: string[],
+};
+
 /**  Resultados agrupados de la búsqueda. */
 export type SearchResults = SearchResults_Serialize | SearchResults_Deserialize;
 
@@ -227,9 +259,24 @@ export type SearchResults_Serialize = {
 	tasks: Task_Serialize[],
 };
 
-export type Settings = {
+export type Settings = Settings_Serialize | Settings_Deserialize;
+
+export type Settings_Deserialize = {
 	timezone: string,
 	weekStart: number,
+	timeFormat: string,
+	theme: string,
+	language: string,
+	defaultCalendarId?: string | null,
+};
+
+export type Settings_Serialize = {
+	timezone: string,
+	weekStart: number,
+	timeFormat: string,
+	theme: string,
+	language: string,
+	defaultCalendarId: string | null,
 };
 
 export type Task = Task_Serialize | Task_Deserialize;
@@ -253,6 +300,8 @@ export type TaskInput_Deserialize = {
 	status: string,
 	priority: number,
 	dueLocal?: string | null,
+	/**  UID del archivo iCalendar; se conserva al editar. */
+	uid?: string | null,
 };
 
 /**
@@ -267,6 +316,8 @@ export type TaskInput_Serialize = {
 	status: string,
 	priority: number,
 	dueLocal: string | null,
+	/**  UID del archivo iCalendar; se conserva al editar. */
+	uid: string | null,
 };
 
 export type Task_Deserialize = {

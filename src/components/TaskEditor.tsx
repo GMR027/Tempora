@@ -6,6 +6,7 @@ import type {
   TaskInput_Deserialize as TaskInput,
 } from "../bindings";
 import { errorMessage } from "../lib/app";
+import { useI18n } from "../lib/i18n";
 
 type Props = {
   mode: "create" | "edit";
@@ -39,6 +40,7 @@ export default function TaskEditor({
   onSave,
   onDelete,
 }: Props) {
+  const { t } = useI18n();
   const [title, setTitle] = useState(task?.title ?? "");
   const [description, setDescription] = useState(task?.description ?? "");
   const [calendarId, setCalendarId] = useState(task?.calendarId ?? defaultCalendarId);
@@ -88,13 +90,13 @@ export default function TaskEditor({
 
   return (
     <div
-      aria-label={mode === "create" ? "Nueva tarea" : "Editar tarea"}
+      aria-label={mode === "create" ? t("Nueva tarea") : t("Editar tarea")}
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-6"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-3 md:p-6"
       role="dialog"
     >
       <form
-        className="w-full max-w-xl space-y-4 rounded-lg border border-neutral-700 bg-neutral-900 p-6 text-neutral-100"
+        className="w-full max-w-xl space-y-4 rounded-lg border border-neutral-700 bg-neutral-900 p-4 text-neutral-100 md:p-6"
         onKeyDown={(event) => {
           if (event.key === "Escape" && !busy) {
             event.preventDefault();
@@ -105,23 +107,23 @@ export default function TaskEditor({
       >
         <header className="flex items-start justify-between gap-4">
           <h2 className="text-lg font-semibold">
-            {mode === "create" ? "Nueva tarea" : "Editar tarea"}
+            {mode === "create" ? t("Nueva tarea") : t("Editar tarea")}
           </h2>
           <button
-            aria-label="Cerrar"
+            aria-label={t("Cerrar")}
             className="rounded border border-neutral-600 px-2 py-1 text-xs"
             onClick={onClose}
             type="button"
           >
-            Cerrar
+            {t("Cerrar")}
           </button>
         </header>
 
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="block text-sm sm:col-span-2">
-            <span className="mb-1 block text-neutral-300">Título</span>
+            <span className="mb-1 block text-neutral-300">{t("Título")}</span>
             <input
-              aria-label="Título"
+              aria-label={t("Título")}
               autoFocus
               className="w-full rounded border border-neutral-600 bg-neutral-950 px-3 py-2"
               maxLength={200}
@@ -132,9 +134,9 @@ export default function TaskEditor({
           </label>
 
           <label className="block text-sm">
-            <span className="mb-1 block text-neutral-300">Calendario</span>
+            <span className="mb-1 block text-neutral-300">{t("Calendario")}</span>
             <select
-              aria-label="Calendario"
+              aria-label={t("Calendario")}
               className="w-full rounded border border-neutral-600 bg-neutral-950 px-3 py-2"
               onChange={(event) => setCalendarId(event.target.value)}
               value={calendarId}
@@ -148,9 +150,9 @@ export default function TaskEditor({
           </label>
 
           <label className="block text-sm">
-            <span className="mb-1 block text-neutral-300">Vencimiento</span>
+            <span className="mb-1 block text-neutral-300">{t("Vencimiento")}</span>
             <input
-              aria-label="Vencimiento"
+              aria-label={t("Vencimiento")}
               className="w-full rounded border border-neutral-600 bg-neutral-950 px-3 py-2"
               onChange={(event) => setDueLocal(event.target.value)}
               type="date"
@@ -159,41 +161,41 @@ export default function TaskEditor({
           </label>
 
           <label className="block text-sm">
-            <span className="mb-1 block text-neutral-300">Prioridad</span>
+            <span className="mb-1 block text-neutral-300">{t("Prioridad")}</span>
             <select
-              aria-label="Prioridad"
+              aria-label={t("Prioridad")}
               className="w-full rounded border border-neutral-600 bg-neutral-950 px-3 py-2"
               onChange={(event) => setPriority(Number(event.target.value))}
               value={priority}
             >
               {PRIORITY_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
-                  {option.label}
+                  {t(option.label)}
                 </option>
               ))}
             </select>
           </label>
 
           <label className="block text-sm">
-            <span className="mb-1 block text-neutral-300">Estado</span>
+            <span className="mb-1 block text-neutral-300">{t("Estado")}</span>
             <select
-              aria-label="Estado"
+              aria-label={t("Estado")}
               className="w-full rounded border border-neutral-600 bg-neutral-950 px-3 py-2"
               onChange={(event) => setStatus(event.target.value)}
               value={status}
             >
               {TASK_STATUS_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
-                  {option.label}
+                  {t(option.label)}
                 </option>
               ))}
             </select>
           </label>
 
           <label className="block text-sm sm:col-span-2">
-            <span className="mb-1 block text-neutral-300">Descripción</span>
+            <span className="mb-1 block text-neutral-300">{t("Descripción")}</span>
             <textarea
-              aria-label="Descripción"
+              aria-label={t("Descripción")}
               className="min-h-20 w-full rounded border border-neutral-600 bg-neutral-950 px-3 py-2"
               maxLength={4000}
               onChange={(event) => setDescription(event.target.value)}
@@ -214,34 +216,34 @@ export default function TaskEditor({
             disabled={busy}
             type="submit"
           >
-            {busy ? "Guardando…" : "Guardar tarea"}
+            {busy ? t("Guardando…") : t("Guardar tarea")}
           </button>
           <button
             className="rounded border border-neutral-600 px-3 py-2 text-sm"
             onClick={onClose}
             type="button"
           >
-            Cancelar
+            {t("Cancelar")}
           </button>
 
           {onDelete ? (
             confirmDelete ? (
               <span className="ml-auto flex items-center gap-2 text-xs">
-                ¿Eliminar la tarea?
+                {t("¿Eliminar la tarea?")}
                 <button
                   className="rounded bg-red-700 px-3 py-1.5 text-white"
                   disabled={busy}
                   onClick={handleDelete}
                   type="button"
                 >
-                  Sí
+                  {t("Sí")}
                 </button>
                 <button
                   className="rounded border border-neutral-600 px-3 py-1.5"
                   onClick={() => setConfirmDelete(false)}
                   type="button"
                 >
-                  No
+                  {t("No")}
                 </button>
               </span>
             ) : (
@@ -250,7 +252,7 @@ export default function TaskEditor({
                 onClick={() => setConfirmDelete(true)}
                 type="button"
               >
-                Eliminar
+                {t("Eliminar")}
               </button>
             )
           ) : null}
