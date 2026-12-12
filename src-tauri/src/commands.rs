@@ -47,6 +47,7 @@ impl From<ServiceError> for ApiError {
             | ServiceError::InvalidEventTitle
             | ServiceError::EventTitleTooLong
             | ServiceError::EventTextTooLong(_)
+            | ServiceError::InvalidEventText(_)
             | ServiceError::InvalidEventTime
             | ServiceError::InvalidEventStatus
             | ServiceError::InvalidEventUrl => "invalid_input",
@@ -184,9 +185,10 @@ pub fn list_events(
     state: State<'_, AppState>,
     range_start: String,
     range_end: String,
+    timezone: String,
 ) -> Result<Vec<Event>, ApiError> {
     with_db(state, |conn| {
-        service::list_events(conn, &range_start, &range_end)
+        service::list_events(conn, &range_start, &range_end, &timezone)
     })
 }
 
@@ -386,7 +388,8 @@ mod tests {
             "list_events",
             json!({
                 "rangeStart": "2026-12-01T00:00:00Z",
-                "rangeEnd": "2027-01-01T00:00:00Z"
+                "rangeEnd": "2027-01-01T00:00:00Z",
+                "timezone": "America/Mexico_City"
             }),
         )
         .expect("listar eventos");
@@ -412,7 +415,8 @@ mod tests {
             "list_events",
             json!({
                 "rangeStart": "2026-12-01T00:00:00Z",
-                "rangeEnd": "2027-01-01T00:00:00Z"
+                "rangeEnd": "2027-01-01T00:00:00Z",
+                "timezone": "America/Mexico_City"
             }),
         )
         .expect("listar de nuevo");

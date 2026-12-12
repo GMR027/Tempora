@@ -91,6 +91,21 @@ describe("EventEditor", () => {
     });
   });
 
+  it("guarda una descripción multilínea", async () => {
+    const { onSave } = renderCreate();
+    const user = userEvent.setup();
+
+    await user.type(screen.getByLabelText("Título"), "Notas");
+    await user.type(screen.getByLabelText("Descripción"), "Línea 1{enter}Línea 2");
+    await user.click(screen.getByRole("button", { name: "Guardar evento" }));
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({ description: "Línea 1\nLínea 2" }),
+      );
+    });
+  });
+
   it("vuelve de todo el día a un rango con hora", async () => {
     const { onSave } = renderCreate();
     const user = userEvent.setup();

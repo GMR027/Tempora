@@ -10,7 +10,13 @@ type CapturedProps = {
   select: (info: { start: Date; end: Date; allDay: boolean }) => void;
   eventClick: (info: { event: { id: string } }) => void;
   eventDrop: (info: {
-    event: { id: string; start: Date | null; end: Date | null; allDay: boolean };
+    event: {
+      id: string;
+      start: Date | null;
+      end: Date | null;
+      allDay: boolean;
+      extendedProps?: { timeZone?: string };
+    };
   }) => void;
   eventResize: (info: {
     event: { id: string; start: Date | null; end: Date | null; allDay: boolean };
@@ -46,6 +52,7 @@ describe("CalendarView", () => {
         calendarRef={calendarRef}
         events={[]}
         firstDay={1}
+        timeZone="America/Mexico_City"
         onEventChange={onEventChange}
         onEventClick={onEventClick}
         onRangeChange={onRangeChange}
@@ -55,8 +62,8 @@ describe("CalendarView", () => {
 
     expect(screen.getByTestId("fullcalendar")).toBeInTheDocument();
 
-    const start = new Date(2026, 11, 14, 10, 0);
-    const end = new Date(2026, 11, 14, 11, 0);
+    const start = new Date("2026-12-14T16:00:00Z");
+    const end = new Date("2026-12-14T17:00:00Z");
     props().datesSet({ start, end });
     expect(onRangeChange).toHaveBeenCalledWith(start.toISOString(), end.toISOString());
 
@@ -64,8 +71,8 @@ describe("CalendarView", () => {
     expect(onSelect).toHaveBeenCalledWith("2026-12-14T10:00", "2026-12-14T11:00", false);
 
     props().select({
-      start: new Date(2026, 11, 16),
-      end: new Date(2026, 11, 17),
+      start: new Date("2026-12-16T12:00:00Z"),
+      end: new Date("2026-12-17T12:00:00Z"),
       allDay: true,
     });
     expect(onSelect).toHaveBeenCalledWith("2026-12-16", "2026-12-17", true);
@@ -91,7 +98,7 @@ describe("CalendarView", () => {
     props().eventDrop({
       event: {
         id: "ev-2",
-        start: new Date(2026, 11, 20),
+        start: new Date("2026-12-20T12:00:00Z"),
         end: null,
         allDay: true,
       },
@@ -102,5 +109,21 @@ describe("CalendarView", () => {
       event: { id: "ev-3", start: null, end: null, allDay: false },
     });
     expect(onEventChange).toHaveBeenCalledTimes(3);
+
+    props().eventDrop({
+      event: {
+        id: "ev-4",
+        start,
+        end,
+        allDay: false,
+        extendedProps: { timeZone: "Europe/Madrid" },
+      },
+    });
+    expect(onEventChange).toHaveBeenLastCalledWith(
+      "ev-4",
+      "2026-12-14T17:00",
+      "2026-12-14T18:00",
+      false,
+    );
   });
 });

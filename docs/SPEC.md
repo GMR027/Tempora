@@ -110,7 +110,7 @@ Implementados hasta F1:
 | `set_calendar_visible` | Mostrar u ocultar desde la barra lateral |
 | `delete_calendar` | Borrado lógico, protegiendo el último calendario |
 | `update_settings` | Zona horaria y primer día de la semana |
-| `list_events` | Eventos que solapan un rango UTC |
+| `list_events` | Eventos que solapan un rango UTC, con zona de visualización para todo el día |
 | `create_event` | Crear evento con calendario, fechas, zona y estado |
 | `update_event` | Editar evento |
 | `delete_event` | Borrado lógico de evento |

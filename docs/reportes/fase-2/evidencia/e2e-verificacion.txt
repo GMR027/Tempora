@@ -1,0 +1,6 @@
+
+Running 1 test using 1 worker
+
+  ✓  1 e2e/calendario.spec.ts:170:1 › onboarding, evento y visibilidad con FullCalendar real (1.3s)
+
+  1 passed (5.6s)

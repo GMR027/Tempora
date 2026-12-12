@@ -96,6 +96,9 @@ Para restaurar el NDK, renombra de vuelta los archivos `*.ndk-original`.
 | Rust fmt + clippy | `npm run check:rust` |
 | Tests web | `npm run test:web` |
 | Tests Rust | `npm run test:rust` |
+| E2E (Playwright + Chromium) | `npm run test:e2e` |
 | Todo | `npm run check` |
+
+Las pruebas E2E usan Chromium nativo (`/usr/bin/chromium-browser` o `PLAYWRIGHT_CHROMIUM_PATH`), porque Playwright no distribuye binarios para Linux ARM64. El servidor de vista previa se levanta automáticamente.
 
 Cobertura mínima: 90 % en recurrencia, ICS y alarmas; 75 % en el resto.

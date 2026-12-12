@@ -30,6 +30,11 @@ repo/
 flatpak/tempora
 flatpak/icon.png
 
+# Playwright
+test-results/
+playwright-report/
+blob-report/
+
 # Entorno
 .env
 .env.*

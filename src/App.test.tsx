@@ -264,6 +264,7 @@ describe("App F1", () => {
       expect(api.listEvents).toHaveBeenCalledWith(
         "2026-12-01T00:00:00.000Z",
         "2027-01-01T00:00:00.000Z",
+        "America/Mexico_City",
       );
     });
 

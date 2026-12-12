@@ -1,13 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CalendarRef as FullCalendarRef } from "@fullcalendar/react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 import { commands, type Bootstrap, type Calendar, type Event, type EventInput } from "../bindings";
 import { bootstrapQueryKey, errorMessage, WEEK_START_OPTIONS } from "../lib/app";
 import { defaultEventTimes } from "../lib/dates";
 import CalendarForm from "./CalendarForm";
-import CalendarView, { type ViewEvent } from "./CalendarView";
+import type { ViewEvent } from "./CalendarView";
 import EventEditor from "./EventEditor";
+
+// FullCalendar y sus plugins se cargan en un chunk aparte (ADR 0005).
+const CalendarView = lazy(() => import("./CalendarView"));
 
 type Mode = { kind: "create" } | { kind: "edit"; calendar: Calendar } | null;
 type EditorState =
@@ -47,12 +50,12 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
   const invalidateEvents = () => queryClient.invalidateQueries({ queryKey: ["events"] });
 
   const eventsQuery = useQuery({
-    queryKey: ["events", range?.startUtc, range?.endUtc],
+    queryKey: ["events", range?.startUtc, range?.endUtc, bootstrap.settings.timezone],
     queryFn: async () => {
       if (!range) {
         return [];
       }
-      return commands.listEvents(range.startUtc, range.endUtc);
+      return commands.listEvents(range.startUtc, range.endUtc, bootstrap.settings.timezone);
     },
     enabled: Boolean(range),
   });
@@ -138,9 +141,10 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
   }
 
   const openCreateEventNow = useCallback(() => {
-    const times = defaultEventTimes();
+    const viewDate = calendarRef.current?.getApi().getDate() ?? new Date();
+    const times = defaultEventTimes(bootstrap.settings.timezone, viewDate);
     setEditor({ mode: "create", start: times.start, end: times.end, allDay: false });
-  }, []);
+  }, [bootstrap.settings.timezone]);
 
   function openEditorForSelection(start: string, end: string, allDay: boolean) {
     setEditor({ mode: "create", start, end, allDay });
@@ -189,7 +193,13 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       const target = event.target as HTMLElement | null;
-      if (target?.closest("input, textarea, select, [contenteditable='true']") || editor) {
+      if (
+        target?.closest("input, textarea, select, [contenteditable='true']") ||
+        editor ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey
+      ) {
         return;
       }
 
@@ -219,6 +229,7 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
         allDay: event.allDay,
         backgroundColor: color,
         borderColor: color,
+        extendedProps: { timeZone: event.timezone },
       };
     });
 
@@ -397,7 +408,10 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
           ) : null}
           {eventsQuery.isError ? (
             <p className="text-xs text-red-400" role="alert">
-              No se pudieron cargar los eventos: {errorMessage(eventsQuery.error)}
+              No se pudieron cargar los eventos: {errorMessage(eventsQuery.error)}{" "}
+              <button className="underline" onClick={() => eventsQuery.refetch()} type="button">
+                Reintentar
+              </button>
             </p>
           ) : null}
           {visibleCalendars.length === 0 ? (
@@ -407,15 +421,18 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
           ) : null}
 
           <div className="min-h-0 flex-1">
-            <CalendarView
-              calendarRef={calendarRef}
-              events={viewEvents}
-              firstDay={bootstrap.settings.weekStart}
-              onEventChange={handleEventChange}
-              onEventClick={openEditorForEvent}
-              onRangeChange={handleRangeChange}
-              onSelect={openEditorForSelection}
-            />
+            <Suspense fallback={<p className="text-sm text-neutral-500">Cargando calendario…</p>}>
+              <CalendarView
+                calendarRef={calendarRef}
+                events={viewEvents}
+                firstDay={bootstrap.settings.weekStart}
+                timeZone={bootstrap.settings.timezone}
+                onEventChange={handleEventChange}
+                onEventClick={openEditorForEvent}
+                onRangeChange={handleRangeChange}
+                onSelect={openEditorForSelection}
+              />
+            </Suspense>
           </div>
         </main>
       </div>

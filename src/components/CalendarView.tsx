@@ -19,7 +19,7 @@ import "@fullcalendar/react/themes/classic/theme.css";
 
 import type { RefObject } from "react";
 
-import { addDays, formatDate, formatLocalDateTime } from "../lib/dates";
+import { formatDateInZone, formatLocalDateTimeInZone } from "../lib/dates";
 
 export type ViewEvent = {
   id: string;
@@ -29,39 +29,54 @@ export type ViewEvent = {
   allDay: boolean;
   backgroundColor: string;
   borderColor: string;
+  extendedProps: { timeZone: string };
 };
 
 type Props = {
   calendarRef: RefObject<FullCalendarRef | null>;
   events: ViewEvent[];
   firstDay: number;
+  timeZone: string;
   onRangeChange: (startUtc: string, endUtc: string) => void;
   onSelect: (start: string, end: string, allDay: boolean) => void;
   onEventClick: (id: string) => void;
   onEventChange: (id: string, start: string, end: string, allDay: boolean) => void;
 };
 
-function endOrFallback(start: Date | null, end: Date | null, allDay: boolean): string {
+function endOrFallback(
+  start: Date | null,
+  end: Date | null,
+  allDay: boolean,
+  timeZone: string,
+): string {
   if (end) {
-    return allDay ? formatDate(end) : formatLocalDateTime(end);
+    return allDay ? formatDateInZone(end, timeZone) : formatLocalDateTimeInZone(end, timeZone);
   }
-  return allDay
-    ? formatDate(addDays(start ?? new Date(), 1))
-    : formatLocalDateTime(new Date((start ?? new Date()).getTime() + 60 * 60 * 1000));
+
+  const base = start ?? new Date();
+  if (allDay) {
+    return formatDateInZone(new Date(base.getTime() + 24 * 60 * 60 * 1000), timeZone);
+  }
+  return formatLocalDateTimeInZone(new Date(base.getTime() + 60 * 60 * 1000), timeZone);
 }
 
 export default function CalendarView({
   calendarRef,
   events,
   firstDay,
+  timeZone,
   onRangeChange,
   onSelect,
   onEventClick,
   onEventChange,
 }: Props) {
   function handleSelect(info: DateSelectInfo) {
-    const start = info.allDay ? formatDate(info.start) : formatLocalDateTime(info.start);
-    const end = info.allDay ? formatDate(info.end) : formatLocalDateTime(info.end);
+    const start = info.allDay
+      ? formatDateInZone(info.start, timeZone)
+      : formatLocalDateTimeInZone(info.start, timeZone);
+    const end = info.allDay
+      ? formatDateInZone(info.end, timeZone)
+      : formatLocalDateTimeInZone(info.end, timeZone);
     onSelect(start, end, info.allDay);
   }
 
@@ -73,13 +88,21 @@ export default function CalendarView({
     onEventClick(info.event.id);
   }
 
+  function eventTimeZone(event: EventDropInfo["event"]): string {
+    const zone = event.extendedProps?.timeZone;
+    return typeof zone === "string" && zone.length > 0 ? zone : timeZone;
+  }
+
   function handleDrop(info: EventDropInfo) {
     const { event } = info;
     if (!event.start) {
       return;
     }
-    const start = event.allDay ? formatDate(event.start) : formatLocalDateTime(event.start);
-    const end = endOrFallback(event.start, event.end, event.allDay);
+    const zone = eventTimeZone(event);
+    const start = event.allDay
+      ? formatDateInZone(event.start, zone)
+      : formatLocalDateTimeInZone(event.start, zone);
+    const end = endOrFallback(event.start, event.end, event.allDay, zone);
     onEventChange(event.id, start, end, event.allDay);
   }
 
@@ -88,8 +111,11 @@ export default function CalendarView({
     if (!event.start) {
       return;
     }
-    const start = event.allDay ? formatDate(event.start) : formatLocalDateTime(event.start);
-    const end = endOrFallback(event.start, event.end, event.allDay);
+    const zone = eventTimeZone(event);
+    const start = event.allDay
+      ? formatDateInZone(event.start, zone)
+      : formatLocalDateTimeInZone(event.start, zone);
+    const end = endOrFallback(event.start, event.end, event.allDay, zone);
     onEventChange(event.id, start, end, event.allDay);
   }
 
@@ -101,6 +127,7 @@ export default function CalendarView({
         initialView="dayGridMonth"
         locale={esLocale}
         firstDay={firstDay}
+        timeZone={timeZone}
         headerToolbar={{
           left: "prev,next today",
           center: "title",

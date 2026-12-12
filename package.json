@@ -13,9 +13,10 @@
     "check:rust": "cargo fmt --manifest-path src-tauri/Cargo.toml --check && cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings",
     "test:web": "vitest run --coverage",
     "test:web:watch": "vitest",
+    "test:e2e": "playwright test",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
     "test": "npm run test:web && npm run test:rust",
-    "check": "npm run check:web && npm run check:rust && npm run test",
+    "check": "npm run check:web && npm run check:rust && npm run test && npm run test:e2e",
     "bindings": "TEMPORA_WRITE_BINDINGS=1 cargo test --manifest-path src-tauri/Cargo.toml bindings_sincronizados"
   },
   "dependencies": {
@@ -29,6 +30,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.0",
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2",
     "@testing-library/jest-dom": "^8.0.0",

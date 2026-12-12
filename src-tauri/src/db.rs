@@ -182,7 +182,7 @@ mod tests {
     }
 
     #[test]
-    fn migracion_v1_a_v2_conserva_la_base() {
+    fn migracion_v1_a_v3_conserva_la_base() {
         let mut conn = memory();
         apply_migrations(&mut conn, &MIGRATIONS[..1]).expect("migrar a v1");
 
@@ -197,14 +197,63 @@ mod tests {
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("versión v2");
         assert_eq!(version, 3);
-        let calendars: i64 = conn
+        for table in ["calendars", "events"] {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                    [table],
+                    |row| row.get(0),
+                )
+                .expect("tabla de dominio");
+            assert_eq!(exists, 1, "falta {table}");
+        }
+
+        let range_index: i64 = conn
             .query_row(
-                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'calendars'",
+                "SELECT count(*) FROM sqlite_master
+                 WHERE type = 'index' AND name = 'idx_events_user_range'",
                 [],
                 |row| row.get(0),
             )
-            .expect("tabla calendars");
+            .expect("índice de rango");
+        assert_eq!(range_index, 1);
+    }
+
+    #[test]
+    fn migracion_v2_a_v3_conserva_calendarios() {
+        let mut conn = memory();
+        apply_migrations(&mut conn, &MIGRATIONS[..2]).expect("migrar a v2");
+
+        conn.execute(
+            "INSERT INTO users (id, display_name, created_at, updated_at)
+             VALUES ('u1', 'Local', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .expect("usuario");
+        conn.execute(
+            "INSERT INTO calendars
+                (id, user_id, name, color, visible, is_default, sort_order, created_at, updated_at)
+             VALUES ('c1', 'u1', 'Personal', '#4f46e5', 1, 1, 0,
+                     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .expect("calendario");
+
+        apply_migrations(&mut conn, MIGRATIONS).expect("migrar a v3");
+
+        let calendars: i64 = conn
+            .query_row("SELECT count(*) FROM calendars", [], |row| row.get(0))
+            .expect("contar calendarios");
         assert_eq!(calendars, 1);
+
+        let events: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'events'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("tabla events");
+        assert_eq!(events, 1);
     }
 
     #[test]

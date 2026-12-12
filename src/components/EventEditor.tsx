@@ -225,6 +225,11 @@ export default function EventEditor({
               type={allDay ? "date" : "datetime-local"}
               value={end}
             />
+            {allDay ? (
+              <span className="mt-1 block text-xs text-neutral-500">
+                El día de fin no se incluye.
+              </span>
+            ) : null}
           </label>
 
           <label className="block text-sm">

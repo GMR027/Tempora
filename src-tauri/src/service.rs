@@ -39,6 +39,8 @@ pub enum ServiceError {
     EventTitleTooLong,
     #[error("{0} es demasiado largo")]
     EventTextTooLong(&'static str),
+    #[error("{0} contiene caracteres no permitidos")]
+    InvalidEventText(&'static str),
     #[error("las fechas del evento no son válidas")]
     InvalidEventTime,
     #[error("el estado del evento no es válido")]
@@ -577,14 +579,26 @@ fn to_utc(timezone: Tz, local: NaiveDateTime) -> Option<DateTime<Utc>> {
     }
 }
 
-fn clean_event_text(value: &str, max: usize, label: &'static str) -> Result<String, ServiceError> {
-    let value = value.trim();
+fn clean_event_text(
+    value: &str,
+    max: usize,
+    label: &'static str,
+    allow_newlines: bool,
+) -> Result<String, ServiceError> {
+    // Normalizar CRLF/CR a LF para que la descripción sea estable.
+    let normalized = value.replace("\r\n", "\n").replace('\r', "\n");
+    let value = normalized.trim();
     if value.chars().count() > max {
         return Err(ServiceError::EventTextTooLong(label));
     }
-    if value.chars().any(char::is_control) {
-        return Err(ServiceError::EventTextTooLong(label));
+
+    let invalid_control = value.chars().any(|character| {
+        character.is_control() && !(allow_newlines && (character == '\n' || character == '\t'))
+    });
+    if invalid_control {
+        return Err(ServiceError::InvalidEventText(label));
     }
+
     Ok(value.to_string())
 }
 
@@ -608,13 +622,17 @@ fn normalize_event(
     input: &EventInput,
 ) -> Result<StoredEvent, ServiceError> {
     let title = clean_event_title(&input.title)?;
-    let description = clean_event_text(&input.description, 4000, "la descripción")?;
-    let location = clean_event_text(&input.location, 500, "la ubicación")?;
+    let description = clean_event_text(&input.description, 4000, "la descripción", true)?;
+    let location = clean_event_text(&input.location, 500, "la ubicación", false)?;
     let url = input.url.trim().to_string();
-    if url.chars().count() > 2048
-        || (!url.is_empty() && !(url.starts_with("http://") || url.starts_with("https://"))
-            || url.chars().any(char::is_whitespace))
-    {
+    let url_lower = url.to_ascii_lowercase();
+    let invalid_url = url.chars().count() > 2048
+        || url
+            .chars()
+            .any(|character| character.is_control() || character.is_whitespace())
+        || (!url.is_empty()
+            && !(url_lower.starts_with("http://") || url_lower.starts_with("https://")));
+    if invalid_url {
         return Err(ServiceError::InvalidEventUrl);
     }
 
@@ -726,6 +744,7 @@ pub fn list_events(
     conn: &Connection,
     range_start: &str,
     range_end: &str,
+    timezone: &str,
 ) -> Result<Vec<Event>, ServiceError> {
     let user_id = local_user_id(conn)?.ok_or(ServiceError::NotOnboarded)?;
     let start = DateTime::parse_from_rfc3339(range_start)
@@ -738,16 +757,42 @@ pub fn list_events(
         return Err(ServiceError::InvalidEventTime);
     }
 
+    let display_timezone: Tz = timezone
+        .trim()
+        .parse()
+        .map_err(|_| ServiceError::InvalidTimezone(timezone.to_string()))?;
+    let start_date = start
+        .with_timezone(&display_timezone)
+        .date_naive()
+        .format("%Y-%m-%d")
+        .to_string();
+    let end_date = end
+        .with_timezone(&display_timezone)
+        .date_naive()
+        .format("%Y-%m-%d")
+        .to_string();
+
+    // Los eventos con hora se comparan por instantes UTC; los de todo el día,
+    // por fechas locales. Así el contrato no depende de la zona del navegador.
     let mut statement = conn.prepare(
         "SELECT id, calendar_id, title, description, location, url,
                 start_utc, end_utc, start_local, end_local, all_day, timezone, status
          FROM events
          WHERE user_id = ?1 AND deleted_at IS NULL
-           AND start_utc < ?3 AND end_utc > ?2
+           AND (
+             (all_day = 0 AND start_utc < ?3 AND end_utc > ?2)
+             OR (all_day = 1 AND start_local < ?5 AND end_local > ?4)
+           )
          ORDER BY start_utc, title",
     )?;
     let rows = statement.query_map(
-        params![user_id, format_utc(start), format_utc(end)],
+        params![
+            user_id,
+            format_utc(start),
+            format_utc(end),
+            start_date,
+            end_date
+        ],
         row_to_event,
     )?;
     rows.collect::<rusqlite::Result<Vec<_>>>()
@@ -1245,7 +1290,7 @@ mod tests {
         assert_eq!(event.timezone, "America/Mexico_City");
 
         let (start, end) = december_range();
-        let events = list_events(&conn, start, end).expect("listar");
+        let events = list_events(&conn, start, end, "America/Mexico_City").expect("listar");
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].id, event.id);
     }
@@ -1265,7 +1310,12 @@ mod tests {
         assert_eq!(event.end, "2026-12-17");
 
         let (start, end) = december_range();
-        assert_eq!(list_events(&conn, start, end).expect("listar").len(), 1);
+        assert_eq!(
+            list_events(&conn, start, end, "America/Mexico_City")
+                .expect("listar")
+                .len(),
+            1
+        );
     }
 
     #[test]
@@ -1276,19 +1326,34 @@ mod tests {
 
         // El evento termina exactamente al inicio del rango: no entra.
         assert!(
-            list_events(&conn, "2026-12-14T17:00:00Z", "2026-12-15T00:00:00Z")
-                .expect("antes")
-                .is_empty()
+            list_events(
+                &conn,
+                "2026-12-14T17:00:00Z",
+                "2026-12-15T00:00:00Z",
+                "America/Mexico_City"
+            )
+            .expect("antes")
+            .is_empty()
         );
         // El evento empieza exactamente al final del rango: no entra.
         assert!(
-            list_events(&conn, "2026-12-14T00:00:00Z", "2026-12-14T16:00:00Z")
-                .expect("después")
-                .is_empty()
+            list_events(
+                &conn,
+                "2026-12-14T00:00:00Z",
+                "2026-12-14T16:00:00Z",
+                "America/Mexico_City"
+            )
+            .expect("después")
+            .is_empty()
         );
         // Solapamiento parcial sí entra.
-        let overlapping =
-            list_events(&conn, "2026-12-14T16:30:00Z", "2026-12-14T18:00:00Z").expect("solape");
+        let overlapping = list_events(
+            &conn,
+            "2026-12-14T16:30:00Z",
+            "2026-12-14T18:00:00Z",
+            "America/Mexico_City",
+        )
+        .expect("solape");
         assert_eq!(overlapping.len(), 1);
     }
 
@@ -1341,6 +1406,112 @@ mod tests {
     }
 
     #[test]
+    fn descripcion_multilinea_se_guarda_normalizada() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let mut input = event_input(&calendar.id);
+        input.description = "Línea 1\r\nLínea 2\tcon tabulador".into();
+
+        let event = create_event(&mut conn, &input).expect("crear");
+        assert_eq!(event.description, "Línea 1\nLínea 2\tcon tabulador");
+    }
+
+    #[test]
+    fn rechaza_controles_invalidos_fuera_de_descripcion() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+
+        let mut input = event_input(&calendar.id);
+        input.description = "Línea 1\u{0007}Línea 2".into();
+        assert!(matches!(
+            create_event(&mut conn, &input),
+            Err(ServiceError::InvalidEventText(_))
+        ));
+
+        let mut input = event_input(&calendar.id);
+        input.location = "Oficina\nSala".into();
+        assert!(matches!(
+            create_event(&mut conn, &input),
+            Err(ServiceError::InvalidEventText(_))
+        ));
+    }
+
+    #[test]
+    fn dst_de_primavera_rechaza_hora_inexistente() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let mut input = event_input(&calendar.id);
+        input.timezone = "America/New_York".into();
+        input.start = "2026-03-08T02:30".into();
+        input.end = "2026-03-08T03:30".into();
+
+        assert!(matches!(
+            create_event(&mut conn, &input),
+            Err(ServiceError::InvalidEventTime)
+        ));
+    }
+
+    #[test]
+    fn dst_de_otono_elige_la_primera_ocurrencia() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let mut input = event_input(&calendar.id);
+        input.timezone = "America/New_York".into();
+        input.start = "2026-11-01T01:30".into();
+        input.end = "2026-11-01T02:30".into();
+
+        let event = create_event(&mut conn, &input).expect("crear");
+        // 01:30 EDT (UTC-4) es la primera ocurrencia.
+        assert_eq!(event.start, "2026-11-01T05:30:00Z");
+        assert_eq!(event.start_local, "2026-11-01T01:30:00");
+    }
+
+    #[test]
+    fn los_eventos_de_todo_el_dia_se_filtran_por_fecha_local() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let mut input = event_input(&calendar.id);
+        input.all_day = true;
+        input.start = "2026-12-17".into();
+        input.end = "2026-12-18".into();
+        create_event(&mut conn, &input).expect("crear todo el día");
+
+        // Rango del 16 de diciembre en México: no debe entrar.
+        let previous_day = list_events(
+            &conn,
+            "2026-12-16T06:00:00Z",
+            "2026-12-17T06:00:00Z",
+            "America/Mexico_City",
+        )
+        .expect("día anterior");
+        assert!(previous_day.is_empty());
+
+        // Rango del 17 de diciembre en México: sí debe entrar.
+        let event_day = list_events(
+            &conn,
+            "2026-12-17T06:00:00Z",
+            "2026-12-18T06:00:00Z",
+            "America/Mexico_City",
+        )
+        .expect("día del evento");
+        assert_eq!(event_day.len(), 1);
+    }
+
+    #[test]
+    fn listar_con_zona_invalida_falla() {
+        let conn = onboarded();
+        assert!(matches!(
+            list_events(
+                &conn,
+                "2026-12-01T00:00:00Z",
+                "2027-01-01T00:00:00Z",
+                "Marte/Olympus"
+            ),
+            Err(ServiceError::InvalidTimezone(_))
+        ));
+    }
+
+    #[test]
     fn actualizar_y_eliminar_evento() {
         let mut conn = onboarded();
         let calendar = default_calendar(&conn);
@@ -1365,7 +1536,11 @@ mod tests {
 
         delete_event(&conn, &event.id).expect("eliminar");
         let (start, end) = december_range();
-        assert!(list_events(&conn, start, end).expect("listar").is_empty());
+        assert!(
+            list_events(&conn, start, end, "America/Mexico_City")
+                .expect("listar")
+                .is_empty()
+        );
         assert!(matches!(
             delete_event(&conn, &event.id),
             Err(ServiceError::EventNotFound)
@@ -1420,7 +1595,7 @@ mod tests {
         .expect("evento ajeno");
 
         let (start, end) = december_range();
-        let events = list_events(&conn, start, end).expect("listar");
+        let events = list_events(&conn, start, end, "America/Mexico_City").expect("listar");
         assert_eq!(events.len(), 1);
         assert_ne!(events[0].id, "ev-ajeno");
         assert!(matches!(
@@ -1464,12 +1639,21 @@ mod tests {
         }
 
         let started = std::time::Instant::now();
-        let events =
-            list_events(&conn, "2026-06-01T00:00:00Z", "2026-07-01T00:00:00Z").expect("consulta");
+        let events = list_events(&conn, "2026-06-01T00:00:00Z", "2026-07-01T00:00:00Z", "UTC")
+            .expect("consulta");
         let elapsed = started.elapsed();
         println!("consulta de rango con 10 000 eventos: {elapsed:?}");
 
-        assert!(!events.is_empty());
+        let expected: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM events
+                 WHERE all_day = 0 AND start_utc < ?2 AND end_utc > ?1",
+                ["2026-06-01T00:00:00Z", "2026-07-01T00:00:00Z"],
+                |row| row.get(0),
+            )
+            .expect("contar eventos esperados");
+        assert_eq!(events.len() as i64, expected);
+
         let threshold = if cfg!(debug_assertions) { 200 } else { 50 };
         assert!(
             elapsed.as_millis() < threshold,
