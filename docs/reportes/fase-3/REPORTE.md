@@ -2,7 +2,7 @@
 
 **Fecha:** 2026-12-11
 **Rama:** `fase/3-recurrencia`
-**Estado:** En revisión; pendiente de la revisión independiente y aprobación
+**Estado:** En revisión; revisión independiente resuelta (aprobable), pendiente de aprobación
 **Alcance:** RRULE, EXDATE, excepciones por instancia, presets de recurrencia y DST.
 
 ## 1. Resumen
@@ -146,7 +146,7 @@ Sin P0. El revisor encontró 2 P1, 4 P2 y 7 P3; los P1/P2 y los P3 relevantes se
 - [x] Límite de expansión documentado
 - [x] Pruebas Rust, web y E2E en verde
 - [x] Builds Linux, Flatpak y APK
-- [ ] Revisión independiente resuelta
+- [x] Revisión independiente resuelta (sin P0/P1/P2 abiertos)
 - [ ] Aprobación explícita del usuario
 
 ## 12. Propuesta para F4
