@@ -12,7 +12,7 @@ Tempora debe ser un calendario local-first para Linux y Android, con interfaz ri
 - **Núcleo:** Rust (edición 2024) con Tauri 2.
 - **Interfaz:** React 19 + TypeScript + Vite.
 - **Persistencia:** SQLite vía `rusqlite` con SQLite embebido (`bundled`).
-- **Estilos:** Tailwind CSS v4; componentes Radix/shadcn a partir de F1.
+- **Estilos:** Tailwind CSS v4. Radix/shadcn se incorporarán en el pase de diseño (F9); hasta entonces solo estilos funcionales.
 - **Estado:** TanStack Query (datos) y Zustand (interfaz).
 - **IPC:** comandos Tauri tipados con `tauri-specta`.
 

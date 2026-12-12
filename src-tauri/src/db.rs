@@ -8,9 +8,12 @@ use std::path::Path;
 use rusqlite::Connection;
 
 /// Última versión de esquema que conoce esta build.
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
-const MIGRATIONS: &[(i64, &str)] = &[(1, include_str!("../migrations/0001_init.sql"))];
+const MIGRATIONS: &[(i64, &str)] = &[
+    (1, include_str!("../migrations/0001_init.sql")),
+    (2, include_str!("../migrations/0002_calendars.sql")),
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
@@ -61,6 +64,11 @@ fn apply_migrations(conn: &mut Connection, migrations: &[(i64, &str)]) -> Result
     Ok(())
 }
 
+/// Aplica las migraciones pendientes con la lista de producción.
+pub fn migrate(conn: &mut Connection) -> Result<(), DbError> {
+    apply_migrations(conn, MIGRATIONS)
+}
+
 /// Abre (o crea) la base de datos en `path` y aplica las migraciones.
 ///
 /// Los pragmas de SQLite son por conexión: por eso `AppState` conserva esta
@@ -72,10 +80,21 @@ pub fn open(path: &Path) -> Result<Connection, DbError> {
     }
 
     let mut conn = Connection::open(path)?;
+
+    // Comprobar la versión antes de cualquier pragma de escritura: una build
+    // antigua debe rechazar una base futura sin modificarla.
+    let current: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if current > SCHEMA_VERSION {
+        return Err(DbError::DatabaseNewer {
+            found: current,
+            supported: SCHEMA_VERSION,
+        });
+    }
+
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     conn.pragma_update(None, "busy_timeout", 5_000)?;
-    apply_migrations(&mut conn, MIGRATIONS)?;
+    migrate(&mut conn)?;
     restrict_file_permissions(path)?;
 
     debug_assert_eq!(
@@ -141,6 +160,131 @@ mod tests {
             )
             .expect("leer schema_version");
         assert_eq!(value, SCHEMA_VERSION.to_string());
+        assert_eq!(value, "2");
+    }
+
+    #[test]
+    fn migracion_crea_tablas_de_dominio() {
+        let mut conn = memory();
+        migrate(&mut conn).expect("migrar");
+
+        for table in ["users", "accounts", "calendars", "settings"] {
+            let existe: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                    [table],
+                    |row| row.get(0),
+                )
+                .expect("consultar esquema");
+            assert_eq!(existe, 1, "falta la tabla {table}");
+        }
+    }
+
+    #[test]
+    fn migracion_v1_a_v2_conserva_la_base() {
+        let mut conn = memory();
+        apply_migrations(&mut conn, &MIGRATIONS[..1]).expect("migrar a v1");
+
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .expect("versión v1");
+        assert_eq!(version, 1);
+
+        apply_migrations(&mut conn, MIGRATIONS).expect("migrar a v2");
+
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .expect("versión v2");
+        assert_eq!(version, 2);
+        let calendars: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'calendars'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("tabla calendars");
+        assert_eq!(calendars, 1);
+    }
+
+    #[test]
+    fn claves_foraneas_e_indices_estan_activos() {
+        let path = temp_path("fk");
+        let dir = path.parent().expect("directorio");
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir).expect("crear directorio");
+
+        let conn = open(&path).expect("abrir base");
+
+        let foreign_keys: i64 = conn
+            .query_row("PRAGMA foreign_keys", [], |row| row.get(0))
+            .expect("leer FK");
+        assert_eq!(foreign_keys, 1);
+
+        let invalid = conn.execute(
+            "INSERT INTO calendars
+                (id, user_id, name, color, visible, is_default, sort_order, created_at, updated_at)
+             VALUES ('c1', 'no-existe', 'X', '#000000', 1, 0, 0, '2026-01-01', '2026-01-01')",
+            [],
+        );
+        assert!(
+            invalid.is_err(),
+            "la FK debe rechazar un usuario inexistente"
+        );
+
+        for index in [
+            "idx_accounts_user",
+            "idx_calendars_user",
+            "idx_calendars_one_default",
+        ] {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = ?1",
+                    [index],
+                    |row| row.get(0),
+                )
+                .expect("consultar índice");
+            assert_eq!(exists, 1, "falta el índice {index}");
+        }
+
+        drop(conn);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn open_rechaza_base_futura_sin_tocar_el_journal() {
+        let path = temp_path("futura");
+        let dir = path.parent().expect("directorio");
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir).expect("crear directorio");
+
+        let conn = Connection::open(&path).expect("crear base");
+        conn.pragma_update(None, "user_version", 99)
+            .expect("versión futura");
+        conn.pragma_update(None, "journal_mode", "DELETE")
+            .expect("journal delete");
+        drop(conn);
+
+        let error = match open(&path) {
+            Ok(_) => panic!("la base futura debe rechazarse"),
+            Err(error) => error,
+        };
+        assert!(matches!(
+            error,
+            DbError::DatabaseNewer {
+                found: 99,
+                supported: 2
+            }
+        ));
+
+        let conn = Connection::open(&path).expect("reabrir base");
+        let journal: String = conn
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .expect("journal mode");
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .expect("versión");
+        assert_eq!(journal, "delete", "no debe cambiarse el journal");
+        assert_eq!(version, 99, "no debe tocarse la versión");
     }
 
     #[test]
@@ -166,7 +310,7 @@ mod tests {
             error,
             DbError::DatabaseNewer {
                 found: 99,
-                supported: 1
+                supported: 2
             }
         ));
     }

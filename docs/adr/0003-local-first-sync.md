@@ -14,6 +14,7 @@ La v1 es local y sin cuentas, pero el producto prevé sincronización multi-disp
 - Borrado lógico (tombstones) en lugar de `DELETE` físico para entidades sincronizables.
 - Fechas en UTC ISO-8601 para metadatos; la hora local y el `tzid` se guardan para el dominio.
 - `users` y `accounts` se crean en F1 (primera migración de dominio), con un único perfil local en v1. En F0 solo existe `app_meta` para validar el runner.
+- `settings` es configuración del dispositivo en v1: no lleva `user_id`, `revision` ni tombstone. Si F11 sincroniza ajustes, se añadirán esos campos en su propia migración.
 
 ## Consecuencias
 

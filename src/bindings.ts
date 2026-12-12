@@ -7,6 +7,13 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 /** Commands */
 export const commands = {
 	appInfo: (options?: InvokeOptions) => __TAURI_INVOKE<AppInfo>("app_info", undefined, options),
+	bootstrap: (options?: InvokeOptions) => __TAURI_INVOKE<Bootstrap>("bootstrap", undefined, options),
+	completeOnboarding: (timezone: string, weekStart: number, options?: InvokeOptions) => __TAURI_INVOKE<Bootstrap>("complete_onboarding", { timezone, weekStart }, options),
+	createCalendar: (name: string, color: string, options?: InvokeOptions) => __TAURI_INVOKE<Calendar>("create_calendar", { name, color }, options),
+	updateCalendar: (id: string, name: string, color: string, options?: InvokeOptions) => __TAURI_INVOKE<Calendar>("update_calendar", { id, name, color }, options),
+	setCalendarVisible: (id: string, visible: boolean, options?: InvokeOptions) => __TAURI_INVOKE<Calendar>("set_calendar_visible", { id, visible }, options),
+	deleteCalendar: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_calendar", { id }, options),
+	updateSettings: (timezone: string, weekStart: number, options?: InvokeOptions) => __TAURI_INVOKE<Settings>("update_settings", { timezone, weekStart }, options),
 };
 
 /** Built-in Tauri events */
@@ -46,17 +53,38 @@ export const tauriEvents = {
 };
 
 /* Types */
-/**
- *  Información básica del núcleo, usada por la pantalla de F0.
- * 
- *  No expone rutas absolutas: el frontend no necesita conocer el sistema de
- *  archivos y la ruta filtra el nombre de usuario en capturas.
- */
+/**  Error serializable que consume el frontend. */
+export type ApiError = {
+	code: string,
+	message: string,
+};
+
+/**  Información básica del núcleo, usada por la pantalla de diagnóstico. */
 export type AppInfo = {
 	name: string,
 	version: string,
 	dbReady: boolean,
 	schemaVersion: number,
+};
+
+export type Bootstrap = {
+	needsOnboarding: boolean,
+	calendars: Calendar[],
+	settings: Settings,
+};
+
+export type Calendar = {
+	id: string,
+	name: string,
+	color: string,
+	visible: boolean,
+	isDefault: boolean,
+	sortOrder: number,
+};
+
+export type Settings = {
+	timezone: string,
+	weekStart: number,
 };
 
 /* Tauri Specta runtime */

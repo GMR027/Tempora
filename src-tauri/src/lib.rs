@@ -2,29 +2,64 @@
 
 mod commands;
 mod db;
+mod models;
+mod service;
 
 use std::sync::Mutex;
 
+use rusqlite::Connection;
 use tauri::Manager;
 
 /// Estado compartido entre comandos. La conexión se conserva para que los
 /// pragmas (`foreign_keys`, `busy_timeout`, WAL) sigan activos.
 pub struct AppState {
-    pub db: Mutex<rusqlite::Connection>,
+    pub db: Mutex<Option<Connection>>,
+    pub startup_error: Option<String>,
 }
 
 fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
-    tauri_specta::Builder::<tauri::Wry>::new()
-        .commands(tauri_specta::collect_commands![commands::app_info])
+    tauri_specta::Builder::<tauri::Wry>::new().commands(tauri_specta::collect_commands![
+        commands::app_info,
+        commands::bootstrap,
+        commands::complete_onboarding,
+        commands::create_calendar,
+        commands::update_calendar,
+        commands::set_calendar_visible,
+        commands::delete_calendar,
+        commands::update_settings,
+    ])
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            let db_path = app.path().app_data_dir()?.join("tempora.db");
-            let db = db::open(&db_path)?;
-            app.manage(AppState { db: Mutex::new(db) });
+            let (db, startup_error) = match app.path().app_data_dir() {
+                Ok(dir) => {
+                    let path = dir.join("tempora.db");
+                    match db::open(&path) {
+                        Ok(mut conn) => {
+                            if let Err(error) = service::repair_defaults(&mut conn) {
+                                eprintln!("[tempora] no se pudieron reparar calendarios: {error}");
+                            }
+                            (Some(conn), None)
+                        }
+                        Err(error) => {
+                            eprintln!("[tempora] no se pudo abrir la base: {error}");
+                            (None, Some(error.to_string()))
+                        }
+                    }
+                }
+                Err(error) => {
+                    eprintln!("[tempora] no se pudo resolver el directorio de datos: {error}");
+                    (None, Some(error.to_string()))
+                }
+            };
+
+            app.manage(AppState {
+                db: Mutex::new(db),
+                startup_error,
+            });
             Ok(())
         })
         .invoke_handler(specta_builder().invoke_handler())

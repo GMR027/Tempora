@@ -2,7 +2,7 @@
 
 Calendario personal **local-first** para Linux y Android. Sin cuentas, sin nube y sin telemetría: tus datos viven en tu dispositivo.
 
-> **Estado:** F0 · Fundaciones aprobada (2026-12-11). Siguiente: F1 · Calendarios y armazón. Consulta [`docs/ESTADO.md`](docs/ESTADO.md).
+> **Estado:** F1 · Calendarios y armazón en revisión. F0 aprobada. Consulta [`docs/ESTADO.md`](docs/ESTADO.md).
 
 ## Stack
 

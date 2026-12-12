@@ -2,13 +2,15 @@
 //!
 //! Los tipos se exportan a TypeScript con `tauri-specta` (ADR 0002).
 
-use crate::AppState;
+use rusqlite::Connection;
+use tauri::State;
 
-/// Información básica del núcleo, usada por la pantalla de F0.
-///
-/// No expone rutas absolutas: el frontend no necesita conocer el sistema de
-/// archivos y la ruta filtra el nombre de usuario en capturas.
-#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+use crate::AppState;
+use crate::models::{Bootstrap, Calendar, Settings};
+use crate::service::{self, ServiceError};
+
+/// Información básica del núcleo, usada por la pantalla de diagnóstico.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AppInfo {
     pub name: String,
@@ -17,15 +19,83 @@ pub struct AppInfo {
     pub schema_version: i32,
 }
 
-#[tauri::command]
-pub fn app_info(state: tauri::State<'_, AppState>) -> AppInfo {
-    let (db_ready, schema_version) = match state.db.lock() {
-        Ok(conn) => {
-            let version = conn
-                .query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0))
-                .unwrap_or(0);
-            (true, version)
+/// Error serializable que consume el frontend.
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiError {
+    pub code: String,
+    pub message: String,
+}
+
+impl ApiError {
+    fn internal(message: impl Into<String>) -> Self {
+        Self {
+            code: "internal".into(),
+            message: message.into(),
         }
+    }
+}
+
+impl From<ServiceError> for ApiError {
+    fn from(error: ServiceError) -> Self {
+        let code = match &error {
+            ServiceError::InvalidName
+            | ServiceError::NameTooLong
+            | ServiceError::InvalidColor
+            | ServiceError::InvalidTimezone(_)
+            | ServiceError::InvalidWeekStart => "invalid_input",
+            ServiceError::NotOnboarded => "not_onboarded",
+            ServiceError::CalendarNotFound => "not_found",
+            ServiceError::LastCalendar | ServiceError::TooManyCalendars => "conflict",
+            ServiceError::Db(_) | ServiceError::Sqlite(_) => "internal",
+        };
+
+        // Los detalles de SQLite se registran, pero no viajan al frontend.
+        let message = match &error {
+            ServiceError::Db(_) | ServiceError::Sqlite(_) => {
+                eprintln!("[tempora] error interno de base de datos: {error}");
+                "No se pudo completar la operación.".to_string()
+            }
+            _ => error.to_string(),
+        };
+
+        Self {
+            code: code.into(),
+            message,
+        }
+    }
+}
+
+fn with_db<T>(
+    state: State<'_, AppState>,
+    operation: impl FnOnce(&mut Connection) -> Result<T, ServiceError>,
+) -> Result<T, ApiError> {
+    let mut guard = state
+        .db
+        .lock()
+        .map_err(|_| ApiError::internal("la base de datos está bloqueada"))?;
+    let conn = guard.as_mut().ok_or_else(|| {
+        let message = if state.startup_error.is_some() {
+            "No se pudo abrir la base de datos. Revisa el registro y vuelve a intentarlo."
+        } else {
+            "La base de datos no está disponible."
+        };
+        ApiError::internal(message)
+    })?;
+    operation(conn).map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub fn app_info(state: State<'_, AppState>) -> AppInfo {
+    let (db_ready, schema_version) = match state.db.lock() {
+        Ok(guard) => match guard.as_ref() {
+            Some(conn) => (
+                true,
+                conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0))
+                    .unwrap_or(0),
+            ),
+            None => (false, 0),
+        },
         Err(_) => (false, 0),
     };
 
@@ -34,5 +104,218 @@ pub fn app_info(state: tauri::State<'_, AppState>) -> AppInfo {
         version: env!("CARGO_PKG_VERSION").to_string(),
         db_ready,
         schema_version,
+    }
+}
+
+#[tauri::command]
+pub fn bootstrap(state: State<'_, AppState>) -> Result<Bootstrap, ApiError> {
+    with_db(state, |conn| service::bootstrap(conn))
+}
+
+#[tauri::command]
+pub fn complete_onboarding(
+    state: State<'_, AppState>,
+    timezone: String,
+    week_start: i32,
+) -> Result<Bootstrap, ApiError> {
+    with_db(state, |conn| {
+        service::complete_onboarding(conn, &timezone, week_start)
+    })
+}
+
+#[tauri::command]
+pub fn create_calendar(
+    state: State<'_, AppState>,
+    name: String,
+    color: String,
+) -> Result<Calendar, ApiError> {
+    with_db(state, |conn| service::create_calendar(conn, &name, &color))
+}
+
+#[tauri::command]
+pub fn update_calendar(
+    state: State<'_, AppState>,
+    id: String,
+    name: String,
+    color: String,
+) -> Result<Calendar, ApiError> {
+    with_db(state, |conn| {
+        service::update_calendar(conn, &id, &name, &color)
+    })
+}
+
+#[tauri::command]
+pub fn set_calendar_visible(
+    state: State<'_, AppState>,
+    id: String,
+    visible: bool,
+) -> Result<Calendar, ApiError> {
+    with_db(state, |conn| {
+        service::set_calendar_visible(conn, &id, visible)
+    })
+}
+
+#[tauri::command]
+pub fn delete_calendar(state: State<'_, AppState>, id: String) -> Result<(), ApiError> {
+    with_db(state, |conn| service::delete_calendar(conn, &id))
+}
+
+#[tauri::command]
+pub fn update_settings(
+    state: State<'_, AppState>,
+    timezone: String,
+    week_start: i32,
+) -> Result<Settings, ApiError> {
+    with_db(state, |conn| {
+        service::update_settings(conn, &timezone, week_start)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use serde::de::DeserializeOwned;
+    use serde_json::{Value, json};
+    use tauri::WebviewWindow;
+    use tauri::ipc::{CallbackFn, InvokeBody};
+    use tauri::test::{
+        INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets,
+    };
+    use tauri::webview::InvokeRequest;
+
+    use super::*;
+    use crate::models::{Bootstrap, Calendar};
+
+    fn test_state() -> AppState {
+        let path = std::env::temp_dir()
+            .join(format!("tempora-ipc-{}", std::process::id()))
+            .join("tempora.db");
+        let dir = path.parent().expect("directorio");
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir).expect("crear directorio");
+        let conn = crate::db::open(&path).expect("abrir base");
+
+        AppState {
+            db: Mutex::new(Some(conn)),
+            startup_error: None,
+        }
+    }
+
+    fn build_app(state: AppState) -> tauri::App<MockRuntime> {
+        mock_builder()
+            .manage(state)
+            .invoke_handler(tauri::generate_handler![
+                app_info,
+                bootstrap,
+                complete_onboarding,
+                create_calendar,
+                update_calendar,
+                set_calendar_visible,
+                delete_calendar,
+                update_settings,
+            ])
+            .build(mock_context(noop_assets()))
+            .expect("construir app de prueba")
+    }
+
+    fn call<T: DeserializeOwned>(
+        webview: &WebviewWindow<MockRuntime>,
+        command: &str,
+        body: Value,
+    ) -> Result<T, Value> {
+        let request = InvokeRequest {
+            cmd: command.into(),
+            callback: CallbackFn(0),
+            error: CallbackFn(1),
+            url: "tauri://localhost".parse().expect("url"),
+            body: InvokeBody::Json(body),
+            headers: Default::default(),
+            invoke_key: INVOKE_KEY.to_string(),
+        };
+
+        let response = get_ipc_response(webview, request)?;
+        Ok(response
+            .deserialize::<T>()
+            .expect("deserializar respuesta IPC"))
+    }
+
+    #[test]
+    fn comandos_de_calendarios_funcionan_por_ipc() {
+        let app = build_app(test_state());
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("crear webview");
+
+        let bootstrap_state: Bootstrap = call(&webview, "bootstrap", json!({})).expect("bootstrap");
+        assert!(bootstrap_state.needs_onboarding);
+
+        let onboarded: Bootstrap = call(
+            &webview,
+            "complete_onboarding",
+            json!({ "timezone": "America/Mexico_City", "weekStart": 1 }),
+        )
+        .expect("onboarding");
+        assert!(!onboarded.needs_onboarding);
+        assert_eq!(onboarded.calendars.len(), 1);
+
+        let created: Calendar = call(
+            &webview,
+            "create_calendar",
+            json!({ "name": "Trabajo", "color": "#ff8800" }),
+        )
+        .expect("crear");
+        assert_eq!(created.name, "Trabajo");
+
+        let updated: Calendar = call(
+            &webview,
+            "update_calendar",
+            json!({ "id": created.id, "name": "Trabajo remoto", "color": "#0088ff" }),
+        )
+        .expect("actualizar");
+        assert_eq!(updated.name, "Trabajo remoto");
+
+        let hidden: Calendar = call(
+            &webview,
+            "set_calendar_visible",
+            json!({ "id": created.id, "visible": false }),
+        )
+        .expect("ocultar");
+        assert!(!hidden.visible);
+
+        let _: Value =
+            call(&webview, "delete_calendar", json!({ "id": created.id })).expect("eliminar");
+
+        let error: Value = call::<Value>(
+            &webview,
+            "delete_calendar",
+            json!({ "id": onboarded.calendars[0].id }),
+        )
+        .expect_err("el último calendario no se puede borrar");
+        assert_eq!(error["code"], "conflict");
+
+        let info: AppInfo = call(&webview, "app_info", json!({})).expect("app_info");
+        assert!(info.db_ready);
+        assert_eq!(info.schema_version, 2);
+    }
+
+    #[test]
+    fn la_falta_de_base_devuelve_error_interno_sin_detalles() {
+        let app = build_app(AppState {
+            db: Mutex::new(None),
+            startup_error: Some("detalle interno".into()),
+        });
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("crear webview");
+
+        let error: Value = call::<Value>(&webview, "bootstrap", json!({})).expect_err("sin base");
+        assert_eq!(error["code"], "internal");
+        assert!(
+            error["message"]
+                .as_str()
+                .expect("mensaje")
+                .contains("No se pudo abrir la base")
+        );
     }
 }

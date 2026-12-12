@@ -21,6 +21,7 @@
   "dependencies": {
     "@fullcalendar/core": "^7.1.5",
     "@fullcalendar/react": "^7.1.5",
+    "@tanstack/react-query": "^5.108.7",
     "@tauri-apps/api": "^2",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
