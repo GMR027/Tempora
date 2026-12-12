@@ -1,9 +1,7 @@
 == Instancia única (binario release final) ==
-fecha: 2026-12-12T14:58:24-07:00
+fecha: 2026-12-12T15:20:00-07:00
 
-primera instancia: pid=365637 viva=si
+primera instancia: pid=375507 viva=si
 segunda instancia: exit=0 duracion=91 ms
 primera tras segunda: viva=si
 procesos tempora: 1
-
-segunda.log:

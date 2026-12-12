@@ -6,12 +6,12 @@ Escenario: Tempora lanzada con --hidden (proceso vivo, ventana oculta).
 Fixture: dos eventos con recordatorio 0 min; captura D-Bus de org.freedesktop.Notifications.
 
 --- Llamadas Notify (escritorio) ---
-method call time=1797112496.937895 sender=:1.1372 -> destination=org.freedesktop.Notifications serial=2 path=/org/freedesktop/Notifications; interface=org.freedesktop.Notifications; member=Notify
+method call time=1797113876.802063 sender=:1.1658 -> destination=org.freedesktop.Notifications serial=2 path=/org/freedesktop/Notifications; interface=org.freedesktop.Notifications; member=Notify
    string "Tempora"
    uint32 0
    string ""
    string "Tempora"
-   string "Recordatorio F6 H · 2026-12-12 15:54:54"
+   string "Recordatorio F6 J · 2026-12-12 16:17:53"
    array [
       string "default"
       string "Abrir"
@@ -19,12 +19,12 @@ method call time=1797112496.937895 sender=:1.1372 -> destination=org.freedesktop
       string "Posponer 10 min"
    ]
    array [
-method call time=1797112496.942117 sender=:1.39 -> destination=:1.26 serial=1762 path=/org/freedesktop/Notifications; interface=org.freedesktop.Notifications; member=Notify
+method call time=1797113876.810704 sender=:1.39 -> destination=:1.26 serial=3114 path=/org/freedesktop/Notifications; interface=org.freedesktop.Notifications; member=Notify
    string "Tempora"
    uint32 0
    string ""
    string "Tempora"
-   string "Recordatorio F6 H · 2026-12-12 15:54:54"
+   string "Recordatorio F6 J · 2026-12-12 16:17:53"
    array [
       string "default"
       string "Abrir"
@@ -32,15 +32,15 @@ method call time=1797112496.942117 sender=:1.39 -> destination=:1.26 serial=1762
       string "Posponer 10 min"
    ]
    array [
-signal time=1797112498.617031 sender=:1.1375 -> destination=(null destination) serial=2 path=/org/freedesktop/Notifications; interface=org.freedesktop.Notifications; member=ActionInvoked
-   uint32 27
+signal time=1797113878.351834 sender=:1.1661 -> destination=(null destination) serial=2 path=/org/freedesktop/Notifications; interface=org.freedesktop.Notifications; member=ActionInvoked
+   uint32 30
    string "default"
-method call time=1797112526.945275 sender=:1.1383 -> destination=org.freedesktop.Notifications serial=6 path=/org/freedesktop/Notifications; interface=org.freedesktop.Notifications; member=Notify
+method call time=1797113906.810596 sender=:1.1669 -> destination=org.freedesktop.Notifications serial=6 path=/org/freedesktop/Notifications; interface=org.freedesktop.Notifications; member=Notify
    string "Tempora"
    uint32 0
    string ""
    string "Tempora"
-   string "Recordatorio F6 I · 2026-12-12 15:55:19"
+   string "Recordatorio F6 K · 2026-12-12 16:18:18"
    array [
       string "default"
       string "Abrir"
@@ -48,12 +48,12 @@ method call time=1797112526.945275 sender=:1.1383 -> destination=org.freedesktop
       string "Posponer 10 min"
    ]
    array [
-method call time=1797112526.960538 sender=:1.39 -> destination=:1.26 serial=1768 path=/org/freedesktop/Notifications; interface=org.freedesktop.Notifications; member=Notify
+method call time=1797113906.821440 sender=:1.39 -> destination=:1.26 serial=3120 path=/org/freedesktop/Notifications; interface=org.freedesktop.Notifications; member=Notify
    string "Tempora"
    uint32 0
    string ""
    string "Tempora"
-   string "Recordatorio F6 I · 2026-12-12 15:55:19"
+   string "Recordatorio F6 K · 2026-12-12 16:18:18"
    array [
       string "default"
       string "Abrir"
@@ -61,46 +61,46 @@ method call time=1797112526.960538 sender=:1.39 -> destination=:1.26 serial=1768
       string "Posponer 10 min"
    ]
    array [
-signal time=1797112528.293120 sender=:1.1386 -> destination=(null destination) serial=2 path=/org/freedesktop/Notifications; interface=org.freedesktop.Notifications; member=ActionInvoked
-   uint32 28
+signal time=1797113908.069145 sender=:1.1672 -> destination=(null destination) serial=2 path=/org/freedesktop/Notifications; interface=org.freedesktop.Notifications; member=ActionInvoked
+   uint32 31
    string "snooze"
-signal time=1797112528.295079 sender=:1.26 -> destination=(null destination) serial=10380 path=/org/freedesktop/Notifications; interface=org.freedesktop.Notifications; member=NotificationClosed
-   uint32 28
+signal time=1797113908.070678 sender=:1.26 -> destination=(null destination) serial=10925 path=/org/freedesktop/Notifications; interface=org.freedesktop.Notifications; member=NotificationClosed
+   uint32 31
    uint32 2
 
 Nota: cada Notify aparece dos veces porque GNOME Shell lo reenvía a su servicio
-interno; la app registró una sola notificación por evento (app-final2.log).
+interno; la app registró una sola notificación por evento (app-final3.log).
 
 --- Log de la app ---
-[tempora] notificación id=27 evento=e-f6h
-[tempora] notificación id=28 evento=e-f6i
+[tempora] notificación id=30 evento=e-f6j
+[tempora] notificación id=31 evento=e-f6k
 
---- Acción default (id 27) ---
-Se emitió ActionInvoked(27, default). La ventana oculta se mostró y abrió el
-editor del evento H. Captura: notificacion-clic-evento.png
+--- Acción default (id 30) ---
+Se emitió ActionInvoked(30, default). La ventana oculta se mostró y abrió el
+editor del evento J. Captura: notificacion-clic-evento.png
 
---- Acción snooze (id 28) ---
-Se emitió ActionInvoked(28, snooze). Estado SQLite final:
-e-f6h|fired|2026-12-12T21:54:54Z|2026-12-12T21:54:56Z|0
-e-f6i|snoozed|2026-12-12T22:05:28Z||0
+--- Acción snooze (id 31) ---
+Se emitió ActionInvoked(31, snooze). Estado SQLite final:
+e-f6j|fired|2026-12-12T22:17:53Z|2026-12-12T22:17:56Z|0
+e-f6k|snoozed|2026-12-12T22:28:28Z||0
 El segundo evento quedó pospuesto 10 minutos.
 
 --- Sin duplicados ---
-Tras 20 s adicionales, app-final2.log seguía con 2 líneas «notificación id=».
-Un test de regresión guarda los mismos recordatorios tras disparar y verifica
-que no se crea otro aviso.
+Tras 20 s adicionales, app-final3.log seguía con 2 líneas «notificación id=».
+Tests de regresión cubren guardar los mismos recordatorios, añadir uno y editar
+el título de una ocurrencia (con y sin snooze).
 
 --- Segunda instancia ---
-Exit 0 en 111 ms; la primera instancia siguió viva.
+Exit 0; la primera instancia siguió viva. Medición aislada: segunda-instancia.txt.
 
 --- Flatpak (sandbox) ---
 Ejecutado con: flatpak run --command=sh ... -c "export XDG_DATA_HOME=...; exec /app/bin/tempora --hidden"
-method call time=1797112613.697103 sender=:1.1500 -> destination=org.freedesktop.Notifications serial=2 path=/org/freedesktop/Notifications; interface=org.freedesktop.Notifications; member=Notify
+method call time=1797113980.446392 sender=:1.1826 -> destination=org.freedesktop.Notifications serial=2 path=/org/freedesktop/Notifications; interface=org.freedesktop.Notifications; member=Notify
    string "Tempora"
    uint32 0
    string ""
    string "Tempora"
-   string "Recordatorio Flatpak final · 2026-12-12 15:56:45"
+   string "Recordatorio Flatpak final · 2026-12-12 16:19:40"
    array [
       string "default"
       string "Abrir"
@@ -108,12 +108,12 @@ method call time=1797112613.697103 sender=:1.1500 -> destination=org.freedesktop
       string "Posponer 10 min"
    ]
    array [
-method call time=1797112613.706440 sender=:1.39 -> destination=:1.26 serial=2374 path=/org/freedesktop/Notifications; interface=org.freedesktop.Notifications; member=Notify
+method call time=1797113980.457033 sender=:1.39 -> destination=:1.26 serial=3966 path=/org/freedesktop/Notifications; interface=org.freedesktop.Notifications; member=Notify
    string "Tempora"
    uint32 0
    string ""
    string "Tempora"
-   string "Recordatorio Flatpak final · 2026-12-12 15:56:45"
+   string "Recordatorio Flatpak final · 2026-12-12 16:19:40"
    array [
       string "default"
       string "Abrir"
@@ -121,5 +121,17 @@ method call time=1797112613.706440 sender=:1.39 -> destination=:1.26 serial=2374
       string "Posponer 10 min"
    ]
    array [
-Estado SQLite: e-f6flat|fired|2026-12-12T21:56:45Z|2026-12-12T21:56:53Z|0
+Estado SQLite: e-f6flat|fired|2026-12-12T22:19:40Z|2026-12-12T22:19:40Z|0
 Captura: notificacion-flatpak.png
+
+--- Migración real v7→v8 ---
+== Migración real v7 → v8 ==
+fecha: 2026-12-12T15:14:53-07:00
+
+Base creada aplicando 0001–0007 y user_version=7.
+antes: user_version=7 attempts=0
+después: user_version=8 attempts=1
+
+app.log:
+[tempora] no se pudieron sincronizar alarmas: primero hay que completar la configuración inicial
+[tempora] no se pudieron leer alarmas: primero hay que completar la configuración inicial

@@ -1730,6 +1730,12 @@ pub fn update_event_occurrence(
     let mut override_input = input.clone();
     override_input.rrule = None;
     let stored = normalize_event(conn, &user_id, &override_input)?;
+    let current = get_event_occurrence(conn, event_id, occurrence_id, "", &master.timezone)?;
+    let timing_changed = current.start_local != stored.start_local
+        || current.end_local != stored.end_local
+        || current.all_day != stored.all_day
+        || current.timezone != stored.timezone
+        || stored.status == "cancelled";
     let timestamp = now();
     let override_id = Uuid::now_v7().to_string();
 
@@ -1780,10 +1786,12 @@ pub fn update_event_occurrence(
         "DELETE FROM event_exdates WHERE event_id = ?1 AND occurrence_local = ?2",
         params![event_id, occurrence_id],
     )?;
-    tx.execute(
-        "DELETE FROM alarm_jobs WHERE event_id = ?1 AND occurrence_local = ?2",
-        params![event_id, occurrence_id],
-    )?;
+    if timing_changed {
+        tx.execute(
+            "DELETE FROM alarm_jobs WHERE event_id = ?1 AND occurrence_local = ?2",
+            params![event_id, occurrence_id],
+        )?;
+    }
     tx.commit()?;
 
     Ok(stored_to_event(
@@ -2107,7 +2115,6 @@ pub fn delete_task(conn: &mut Connection, id: &str) -> Result<(), ServiceError> 
 const MAX_REMINDER_MINUTES: i32 = 40_320;
 const ALARM_HORIZON_DAYS: i64 = 30;
 const ALARM_CATCHUP_DAYS: i64 = 7;
-const ALARM_NEW_JOB_GRACE_SECS: i64 = 300;
 const ALARM_RETENTION_DAYS: i64 = 90;
 
 fn validate_reminder_minutes(minutes: i32) -> Result<(), ServiceError> {
@@ -2233,23 +2240,37 @@ pub fn set_event_reminders(
     }
 
     let existing = reminder_rows(conn, &user_id, event_id)?;
-    let current: Vec<i32> = existing
+    let current: std::collections::BTreeMap<i32, Reminder> = existing
         .iter()
-        .map(|reminder| reminder.minutes_before)
+        .map(|reminder| (reminder.minutes_before, reminder.clone()))
         .collect();
-    if current == unique.iter().copied().collect::<Vec<_>>() {
+    if current.len() == unique.len() && unique.iter().all(|value| current.contains_key(value)) {
         return Ok(existing);
     }
 
     let timestamp = now();
     let tx = conn.transaction()?;
-    tx.execute(
-        "UPDATE reminders
-         SET deleted_at = ?2, revision = revision + 1, updated_at = ?2
-         WHERE event_id = ?1 AND user_id = ?3 AND deleted_at IS NULL",
-        params![event_id, timestamp, user_id],
-    )?;
+    let removed: Vec<String> = existing
+        .iter()
+        .filter(|reminder| !unique.contains(&reminder.minutes_before))
+        .map(|reminder| reminder.id.clone())
+        .collect();
+    for reminder_id in &removed {
+        tx.execute(
+            "UPDATE reminders
+             SET deleted_at = ?2, revision = revision + 1, updated_at = ?2
+             WHERE id = ?1 AND user_id = ?3 AND deleted_at IS NULL",
+            params![reminder_id, timestamp, user_id],
+        )?;
+        tx.execute(
+            "DELETE FROM alarm_jobs WHERE reminder_id = ?1",
+            [reminder_id],
+        )?;
+    }
     for value in &unique {
+        if current.contains_key(value) {
+            continue;
+        }
         tx.execute(
             "INSERT INTO reminders
                 (id, user_id, event_id, minutes_before, created_at, updated_at, revision, origin)
@@ -2263,11 +2284,6 @@ pub fn set_event_reminders(
             ],
         )?;
     }
-    tx.execute(
-        "DELETE FROM alarm_jobs
-         WHERE event_id = ?1 AND state = 'scheduled' AND trigger_utc > ?2",
-        params![event_id, timestamp],
-    )?;
     tx.commit()?;
 
     reminder_rows(conn, &user_id, event_id)
@@ -2301,26 +2317,32 @@ pub fn sync_alarm_jobs(conn: &mut Connection, now: DateTime<Utc>) -> Result<usiz
     let horizon = now + chrono::Duration::days(ALARM_HORIZON_DAYS);
     let range_start = now - chrono::Duration::days(ALARM_CATCHUP_DAYS);
 
-    let mut reminders_by_event: std::collections::HashMap<String, Vec<Reminder>> =
+    let mut reminders_by_event: std::collections::HashMap<String, Vec<(Reminder, DateTime<Utc>)>> =
         std::collections::HashMap::new();
     {
         let mut statement = conn.prepare(
-            "SELECT id, event_id, minutes_before FROM reminders
+            "SELECT id, event_id, minutes_before, created_at FROM reminders
              WHERE user_id = ?1 AND deleted_at IS NULL",
         )?;
         let rows = statement.query_map([&user_id], |row| {
-            Ok(Reminder {
-                id: row.get(0)?,
-                event_id: row.get(1)?,
-                minutes_before: row.get(2)?,
-            })
+            let created_at: String = row.get(3)?;
+            Ok((
+                Reminder {
+                    id: row.get(0)?,
+                    event_id: row.get(1)?,
+                    minutes_before: row.get(2)?,
+                },
+                DateTime::parse_from_rfc3339(&created_at)
+                    .map(|value| value.with_timezone(&Utc))
+                    .unwrap_or(now),
+            ))
         })?;
-        for reminder in rows {
-            let reminder = reminder?;
+        for row in rows {
+            let (reminder, created_at) = row?;
             reminders_by_event
                 .entry(reminder.event_id.clone())
                 .or_default()
-                .push(reminder);
+                .push((reminder, created_at));
         }
     }
 
@@ -2337,7 +2359,7 @@ pub fn sync_alarm_jobs(conn: &mut Connection, now: DateTime<Utc>) -> Result<usiz
         &format_utc(horizon),
         &settings.timezone,
     )?;
-    let mut desired: std::collections::HashMap<(String, String), DateTime<Utc>> =
+    let mut desired: std::collections::HashMap<(String, String), (DateTime<Utc>, DateTime<Utc>)> =
         std::collections::HashMap::new();
     for event in events {
         if event.status == "cancelled" {
@@ -2352,9 +2374,12 @@ pub fn sync_alarm_jobs(conn: &mut Connection, now: DateTime<Utc>) -> Result<usiz
         } else {
             event.start_local.clone()
         };
-        for reminder in reminders {
+        for (reminder, created_at) in reminders {
             let trigger = start - chrono::Duration::minutes(i64::from(reminder.minutes_before));
-            desired.insert((reminder.id.clone(), occurrence.clone()), trigger);
+            desired.insert(
+                (reminder.id.clone(), occurrence.clone()),
+                (trigger, *created_at),
+            );
         }
     }
 
@@ -2380,7 +2405,6 @@ pub fn sync_alarm_jobs(conn: &mut Connection, now: DateTime<Utc>) -> Result<usiz
         .collect();
 
     let timestamp = format_utc(now);
-    let new_job_floor = now - chrono::Duration::seconds(ALARM_NEW_JOB_GRACE_SECS);
     let tx = conn.transaction()?;
     let mut changed = 0;
 
@@ -2388,7 +2412,7 @@ pub fn sync_alarm_jobs(conn: &mut Connection, now: DateTime<Utc>) -> Result<usiz
         let key = (reminder_id.clone(), occurrence.clone());
         match state.as_str() {
             "scheduled" => match desired.get(&key) {
-                Some(trigger) => {
+                Some((trigger, _)) => {
                     let value = format_utc(*trigger);
                     if value != *trigger_utc {
                         tx.execute(
@@ -2414,11 +2438,11 @@ pub fn sync_alarm_jobs(conn: &mut Connection, now: DateTime<Utc>) -> Result<usiz
         }
     }
 
-    for ((reminder_id, occurrence), trigger) in &desired {
+    for ((reminder_id, occurrence), (trigger, created_at)) in &desired {
         if existing_keys.contains(&(reminder_id.clone(), occurrence.clone())) {
             continue;
         }
-        if *trigger < new_job_floor {
+        if *trigger < now && *created_at > *trigger {
             continue;
         }
         tx.execute(
@@ -2541,7 +2565,7 @@ pub(crate) fn snooze_alarm_at(
     let trigger = now + chrono::Duration::minutes(i64::from(minutes));
     let updated = conn.execute(
         "UPDATE alarm_jobs
-         SET state = 'snoozed', trigger_utc = ?3, fired_at = NULL,
+         SET state = 'snoozed', trigger_utc = ?3, fired_at = NULL, attempts = 0,
              revision = revision + 1, updated_at = ?4
          WHERE id = ?1 AND user_id = ?2 AND state IN ('fired', 'scheduled', 'snoozed')",
         params![id, user_id, format_utc(trigger), format_utc(now)],
@@ -2549,6 +2573,12 @@ pub(crate) fn snooze_alarm_at(
     if updated == 0 {
         return Err(ServiceError::AlarmNotFound);
     }
+    Ok(())
+}
+
+/// Reinicia el contador de fallos tras una notificación mostrada correctamente.
+pub(crate) fn reset_alarm_attempts(conn: &Connection, id: &str) -> Result<(), ServiceError> {
+    conn.execute("UPDATE alarm_jobs SET attempts = 0 WHERE id = ?1", [id])?;
     Ok(())
 }
 
@@ -6260,6 +6290,159 @@ mod tests {
     }
 
     #[test]
+    fn anadir_un_recordatorio_conserva_los_avisos_existentes() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let mut input = event_input(&calendar.id);
+        input.timezone = "UTC".into();
+        let event = create_event(&mut conn, &input).expect("evento");
+        let first = set_event_reminders(&mut conn, &event.id, &[0]).expect("primer recordatorio");
+        let start = DateTime::parse_from_rfc3339("2026-12-14T09:00:00Z")
+            .expect("fecha")
+            .with_timezone(&Utc);
+        sync_alarm_jobs(&mut conn, start).expect("sincronizar");
+        let due_at = DateTime::parse_from_rfc3339("2026-12-14T10:00:00Z")
+            .expect("fecha")
+            .with_timezone(&Utc);
+        assert_eq!(
+            take_due_alarms(&mut conn, due_at).expect("disparar").len(),
+            1
+        );
+
+        let updated =
+            set_event_reminders(&mut conn, &event.id, &[0, 30]).expect("añadir recordatorio");
+        assert_eq!(updated.len(), 2);
+        assert_eq!(
+            updated
+                .iter()
+                .find(|reminder| reminder.minutes_before == 0)
+                .expect("cero")
+                .id,
+            first[0].id
+        );
+        sync_alarm_jobs(&mut conn, due_at).expect("resincronizar");
+        let new_due = take_due_alarms(&mut conn, due_at).expect("nuevo recordatorio");
+        assert_eq!(new_due.len(), 1);
+        let original_jobs: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM alarm_jobs WHERE reminder_id = ?1",
+                [&first[0].id],
+                |row| row.get(0),
+            )
+            .expect("trabajos del recordatorio original");
+        assert_eq!(original_jobs, 1, "el aviso ya disparado no se duplica");
+        assert!(
+            take_due_alarms(&mut conn, due_at)
+                .expect("sin más avisos")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn editar_el_titulo_de_una_ocurrencia_no_repite_el_aviso() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let mut input = recurring_input(
+            &calendar.id,
+            "2026-12-14T10:00",
+            "2026-12-14T11:00",
+            "FREQ=DAILY;COUNT=2",
+        );
+        input.timezone = "UTC".into();
+        let event = create_event(&mut conn, &input).expect("serie");
+        set_event_reminders(&mut conn, &event.id, &[0]).expect("recordatorio");
+        let start = DateTime::parse_from_rfc3339("2026-12-14T09:00:00Z")
+            .expect("fecha")
+            .with_timezone(&Utc);
+        sync_alarm_jobs(&mut conn, start).expect("sincronizar");
+        let due_at = DateTime::parse_from_rfc3339("2026-12-14T10:00:00Z")
+            .expect("fecha")
+            .with_timezone(&Utc);
+        assert_eq!(
+            take_due_alarms(&mut conn, due_at).expect("disparar").len(),
+            1
+        );
+
+        let events = list_events(&conn, "2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z", "UTC")
+            .expect("eventos");
+        let first = events
+            .iter()
+            .find(|event| event.start_local.starts_with("2026-12-14T10:00"))
+            .expect("primera");
+        let mut changed = event_input(&calendar.id);
+        changed.title = "Solo cambia el título".into();
+        changed.timezone = "UTC".into();
+        update_event_occurrence(&mut conn, &event.id, &first.occurrence_id, &changed)
+            .expect("editar título");
+
+        sync_alarm_jobs(&mut conn, due_at).expect("resincronizar");
+        assert!(
+            take_due_alarms(&mut conn, due_at)
+                .expect("sin duplicados")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn editar_el_titulo_de_una_ocurrencia_conserva_el_snooze() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let mut input = recurring_input(
+            &calendar.id,
+            "2026-12-14T10:00",
+            "2026-12-14T11:00",
+            "FREQ=DAILY;COUNT=2",
+        );
+        input.timezone = "UTC".into();
+        let event = create_event(&mut conn, &input).expect("serie");
+        set_event_reminders(&mut conn, &event.id, &[0]).expect("recordatorio");
+        let start = DateTime::parse_from_rfc3339("2026-12-14T09:00:00Z")
+            .expect("fecha")
+            .with_timezone(&Utc);
+        sync_alarm_jobs(&mut conn, start).expect("sincronizar");
+        let due_at = DateTime::parse_from_rfc3339("2026-12-14T10:00:00Z")
+            .expect("fecha")
+            .with_timezone(&Utc);
+        let due = take_due_alarms(&mut conn, due_at).expect("disparar");
+        assert_eq!(due.len(), 1);
+        snooze_alarm_at(&mut conn, &due[0].id, 10, due_at).expect("posponer");
+
+        let events = list_events(&conn, "2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z", "UTC")
+            .expect("eventos");
+        let first = events
+            .iter()
+            .find(|event| event.start_local.starts_with("2026-12-14T10:00"))
+            .expect("primera");
+        let mut changed = event_input(&calendar.id);
+        changed.title = "Título nuevo".into();
+        changed.timezone = "UTC".into();
+        update_event_occurrence(&mut conn, &event.id, &first.occurrence_id, &changed)
+            .expect("editar título");
+
+        let state: (String, String) = conn
+            .query_row(
+                "SELECT state, trigger_utc FROM alarm_jobs WHERE id = ?1",
+                [&due[0].id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("trabajo conservado");
+        assert_eq!(state.0, "snoozed");
+        assert_eq!(state.1, "2026-12-14T10:10:00Z");
+        sync_alarm_jobs(&mut conn, due_at + chrono::Duration::minutes(1)).expect("resincronizar");
+        assert!(
+            take_due_alarms(&mut conn, due_at + chrono::Duration::minutes(5))
+                .expect("antes")
+                .is_empty()
+        );
+        assert_eq!(
+            take_due_alarms(&mut conn, due_at + chrono::Duration::minutes(10))
+                .expect("snooze")
+                .len(),
+            1
+        );
+    }
+
+    #[test]
     fn guardar_los_mismos_recordatorios_no_repite_el_aviso() {
         let mut conn = onboarded();
         let calendar = default_calendar(&conn);
@@ -6307,7 +6490,20 @@ mod tests {
             .with_timezone(&Utc);
         let due = take_due_alarms(&mut conn, due_at).expect("disparar");
         assert_eq!(due.len(), 1);
+        conn.execute(
+            "UPDATE alarm_jobs SET attempts = 2 WHERE id = ?1",
+            [&due[0].id],
+        )
+        .expect("simular fallos");
         snooze_alarm_at(&mut conn, &due[0].id, 10, due_at).expect("posponer");
+        let attempts: i64 = conn
+            .query_row(
+                "SELECT attempts FROM alarm_jobs WHERE id = ?1",
+                [&due[0].id],
+                |row| row.get(0),
+            )
+            .expect("intentos");
+        assert_eq!(attempts, 0);
 
         let again = set_event_reminders(&mut conn, &event.id, &[0]).expect("guardar de nuevo");
         assert_eq!(again[0].id, reminders[0].id);

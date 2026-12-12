@@ -126,6 +126,11 @@ fn notify_alarm(app: AppHandle, alarm: crate::models::AlarmNotification, languag
             .show();
         match notification {
             Ok(handle) => {
+                if let Ok(mut guard) = app.state::<AppState>().db.lock()
+                    && let Some(conn) = guard.as_mut()
+                {
+                    let _ = crate::service::reset_alarm_attempts(conn, &alarm.id);
+                }
                 eprintln!(
                     "[tempora] notificación id={} evento={}",
                     handle.id(),

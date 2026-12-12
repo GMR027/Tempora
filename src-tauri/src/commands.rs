@@ -596,6 +596,8 @@ mod tests {
     use crate::ical::ImportReport;
     use crate::models::{Bootstrap, Calendar, Event, Reminder, SearchResults, Task};
 
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
     fn test_state() -> AppState {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -1248,8 +1250,24 @@ mod tests {
     }
 
     #[test]
+    fn autostart_soportado_segun_flatpak() {
+        let _guard = ENV_LOCK.lock().expect("bloqueo de entorno");
+        let previous = std::env::var_os("FLATPAK_ID");
+        // SAFETY: el bloqueo serializa los cambios de entorno de esta prueba.
+        unsafe { std::env::remove_var("FLATPAK_ID") };
+        assert!(autostart_supported());
+        unsafe { std::env::set_var("FLATPAK_ID", "io.github.gmr027.tempora") };
+        assert!(!autostart_supported());
+        unsafe {
+            match previous {
+                Some(value) => std::env::set_var("FLATPAK_ID", value),
+                None => std::env::remove_var("FLATPAK_ID"),
+            }
+        }
+    }
+
+    #[test]
     fn autostart_crea_y_elimina_el_desktop_file() {
-        static ENV_LOCK: Mutex<()> = Mutex::new(());
         let _guard = ENV_LOCK.lock().expect("bloqueo de entorno");
         let config = std::env::temp_dir().join(format!("tempora-autostart-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&config);

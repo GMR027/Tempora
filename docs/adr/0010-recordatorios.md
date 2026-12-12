@@ -15,7 +15,7 @@ F6 necesita avisar de eventos aunque la ventana esté cerrada, con varios record
 - `alarm_jobs` materializa cada aviso por ocurrencia: `(reminder_id, occurrence_local)` es único. Estados: `scheduled`, `fired`, `snoozed`, `dismissed`, `cancelled`.
 - `attempts` cuenta los reintentos de notificación y se añade en la migración 0008.
 - La ocurrencia usa la clave local de la serie (o `start_local` del evento simple), por lo que una serie diaria recibe una alarma por día.
-- Editar o borrar recordatorios y eventos limpia los trabajos correspondientes; borrar o mover una sola ocurrencia elimina sus alarmas.
+- Editar recordatorios conserva los IDs de los minutos que siguen; solo elimina los retirados. Editar el título de una ocurrencia no toca sus alarmas. Borrar o cambiar fecha/hora de una ocurrencia elimina sus trabajos.
 
 ### Scheduler
 
@@ -25,10 +25,10 @@ F6 necesita avisar de eventos aunque la ventana esté cerrada, con varios record
   - conserva `snoozed` mientras su ocurrencia siga existiendo;
   - actualiza el `trigger_utc` de los `scheduled` si cambió la hora;
   - elimina los `scheduled`/`snoozed` cuya ocurrencia o recordatorio ya no existe;
-  - crea trabajos nuevos solo si su disparo aún no pasó, con 5 minutos de gracia.
+  - crea trabajos nuevos si el disparo es futuro o si el recordatorio existía antes del disparo; un recordatorio creado después no genera avisos retroactivos.
 - La reconciliación evita reescribir todos los trabajos en cada tick y, sobre todo, evita volver a materializar un aviso ya disparado cuando se guarda el evento.
 - `take_due_alarms` selecciona como máximo 20 trabajos vencidos, los marca `fired` en una transacción y los entrega al notificador. Los avisos atrasados tras una suspensión se disparan una sola vez.
-- Si `notify-rust` falla, el trabajo vuelve a `snoozed` con reintento a 5 minutos y un máximo de 3 intentos; después queda `dismissed`.
+- Si `notify-rust` falla, el trabajo vuelve a `snoozed` con reintento a 5 minutos y un máximo de 3 intentos; después queda `dismissed`. El contador se reinicia al mostrar correctamente o al posponer.
 - Los `fired`/`dismissed` se podan a los 90 días.
 - El scheduler solo se inicia en Linux. Android usará alarmas nativas y `BootReceiver` en F7.
 
@@ -50,6 +50,7 @@ F6 necesita avisar de eventos aunque la ventana esté cerrada, con varios record
 ## Consecuencias
 
 - Guardar un evento sin cambiar sus recordatorios no reemplaza sus IDs, conserva el snooze y no repite avisos.
+- Editar solo metadatos de una ocurrencia conserva sus avisos disparados y pospuestos; mover su fecha/hora sí los regenera.
 - Los avisos no se duplican al editar: un trabajo ya disparado no se recrea; un cambio real de recordatorio solo genera avisos futuros.
 - Política **at-most-once** deliberada: el trabajo se marca `fired` antes de mostrar la notificación. Si el proceso muere entre ambos pasos, ese aviso se pierde; se prefirió no arriesgar notificaciones duplicadas. Un fallo controlado de `notify-rust` sí se reintenta.
 - El scheduler mantiene el mutex de SQLite durante la reconciliación. La ventana es acotada y el diff reduce escrituras, pero en calendarios muy grandes puede notarse un bloqueo breve cada 10 s.

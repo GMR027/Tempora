@@ -2,7 +2,7 @@
 
 **Fecha:** 2026-12-12
 **Rama:** `fase/6-recordatorios-linux`
-**Estado:** En revisión independiente; correcciones aplicadas, pendiente re-verificación
+**Estado:** En revisión independiente; segunda ronda de correcciones aplicada, pendiente re-verificación
 **Alcance:** recordatorios múltiples, `alarm_jobs`, scheduler Rust, notificaciones de escritorio, snooze, modo oculto, autostart, instancia única y recuperación tras suspensión.
 
 ## 1. Resumen
@@ -11,7 +11,7 @@ F6 hace que los eventos avisen sin depender de la ventana abierta. Cada evento p
 
 La notificación permite abrir el evento o posponerlo 10 minutos. Si la ventana está cerrada y el ajuste «seguir en segundo plano» está activo, el proceso continúa; con `--hidden` arranca oculto para autostart. Una segunda instancia no crea otro scheduler: enfoca la ventana existente y termina.
 
-La puerta de salida se cumple en la prueba nativa: aviso 2 segundos después del vencimiento, dos eventos con dos notificaciones, sin duplicados tras 20 segundos adicionales. Flatpak también notifica dentro del sandbox.
+La puerta de salida se cumple en la prueba nativa: aviso 3 segundos después del vencimiento, dos eventos con dos notificaciones, sin duplicados tras 20 segundos adicionales. Flatpak también notifica dentro del sandbox.
 
 ## 2. Entregables
 
@@ -27,7 +27,7 @@ La puerta de salida se cumple en la prueba nativa: aviso 2 segundos después del
 | Autostart | `.desktop` en `$XDG_CONFIG_HOME/autostart` con `--hidden` (nativo) | Hecho |
 | Instancia única | `tauri-plugin-single-instance` registrado primero | Hecho |
 | Flatpak | Permiso de notificaciones y prueba en sandbox; autostart oculto | Hecho |
-| Pruebas | 136 Rust, 74 web y 8 E2E Playwright | Hecho |
+| Pruebas | 140 Rust, 74 web y 8 E2E Playwright | Hecho |
 | Builds | RPM y Flatpak verificados | Hecho |
 
 ## 3. Modelo y reglas
@@ -57,12 +57,12 @@ La puerta de salida se cumple en la prueba nativa: aviso 2 segundos después del
 
 | Suite | Resultado |
 |---|---|
-| `cargo test` | 136/136 |
+| `cargo test` | 140/140 |
 | `vitest run --coverage` | 74/74 |
 | Playwright E2E | 8/8 |
-| Cobertura Rust | 93,44 % líneas (servicio 96,64 %) |
+| Cobertura Rust | 93,50 % líneas (servicio 96,67 %) |
 | Cobertura web | 80,69 % líneas, 76,43 % ramas |
-| `tsc`, ESLint, Prettier, Clippy, fmt | Limpios |
+| `tsc`, ESLint, Prettier, Clippy, fmt | Sin errores (2 warnings preexistentes de i18n) |
 
 Casos cubiertos:
 
@@ -85,13 +85,13 @@ Casos cubiertos:
 ## 6. Verificación nativa
 
 - Binario release lanzado con `--hidden` y un perfil temporal; ventana nunca visible.
-- Evento H: vencimiento 21:54:54Z, `fired_at` 21:54:56Z (2 s). Notificación «Recordatorio F6 H».
-- Evento I: vencimiento 21:55:19Z, `fired_at` 21:55:27Z (8 s). Notificación «Recordatorio F6 I».
-- Acción `default` sobre la notificación H: la ventana oculta se mostró y abrió el editor del evento.
-- Acción `snooze` sobre la notificación I: quedó `snoozed` con `trigger_utc` 22:05:28Z (10 minutos).
+- Evento J: vencimiento 22:17:53Z, `fired_at` 22:17:56Z (3 s). Notificación «Recordatorio F6 J».
+- Evento K: vencimiento 22:18:18Z, `fired_at` 22:18:27Z (9 s). Notificación «Recordatorio F6 K».
+- Acción `default` sobre la notificación J: la ventana oculta se mostró y abrió el editor del evento.
+- Acción `snooze` sobre la notificación K: quedó `snoozed` con `trigger_utc` 22:28:28Z (10 minutos).
 - Tras 20 s adicionales, el log de la app seguía con 2 notificaciones (una por evento), sin duplicados.
 - Segunda instancia: terminó en 91 ms, la primera siguió viva y solo quedó un proceso.
-- Flatpak: notificación «Recordatorio Flatpak final» y `fired_at` 21:56:53Z dentro del sandbox.
+- Flatpak: notificación «Recordatorio Flatpak final» y `fired_at` 22:19:40Z dentro del sandbox.
 - Migración real de una base v7 anterior a v8: `user_version=8` y columna `attempts` presente.
 
 **Método:** las acciones de la notificación se emitieron por D-Bus (`ActionInvoked`) porque el compositor no permite inyectar clics; la app recibió las acciones reales de `notify-rust`. Las capturas muestran la notificación y el editor abierto.
@@ -106,12 +106,13 @@ Casos cubiertos:
 | `evidencia/dbus-notificaciones.txt` | Llamadas Notify, acciones y estados SQLite |
 | `evidencia/segunda-instancia.txt` | Segunda instancia en 91 ms y primer proceso vivo |
 | `evidencia/pruebas-recordatorios.txt` | Pruebas específicas de alarmas, DST, regresiones, IPC y migración |
-| `evidencia/pruebas-rust.txt` | Salida completa de Rust (136/136) |
+| `evidencia/pruebas-rust.txt` | Salida completa de Rust (140/140) |
 | `evidencia/pruebas-web.txt` | Vitest y cobertura web (74/74) |
 | `evidencia/e2e-verificacion.txt` | Playwright (8/8) |
 | `evidencia/cobertura-rust.txt` | Cobertura Rust |
 | `evidencia/rpm-verificacion.txt` | RPM, metadatos y SHA-256 |
 | `evidencia/flatpak-verificacion.txt` | Flatpak, binario y WebKitGTK |
+| `evidencia/migracion-v7-v8.txt` | Migración real de una base v7 a v8 con `attempts` |
 
 ## 8. Bugs conocidos y limitaciones
 
@@ -120,25 +121,29 @@ Casos cubiertos:
 3. **Cierre de ventana:** la prueba nativa usa `--hidden`, que deja el proceso en el mismo estado que cerrar con «seguir en segundo plano». El compositor no permite inyectar el clic de cierre para automatizarlo.
 4. **At-most-once:** el trabajo se marca `fired` antes de mostrar la notificación. Si el proceso muere entre ambos pasos, ese aviso se pierde; se prefirió no arriesgar duplicados. Un fallo controlado del notificador sí se reintenta.
 5. **Bloqueo del scheduler:** mantiene el mutex de SQLite durante la reconciliación. El diff evita reescrituras y la ventana es acotada, pero en calendarios muy grandes puede notarse un bloqueo breve cada 10 s.
-6. **Horizonte y antigüedad:** 30 días adelante y 7 días atrás; avisos más antiguos no se recuperan y las series muy largas se materializan por tramos.
+6. **Horizonte y antigüedad:** 30 días adelante y 7 días atrás; los avisos de más de 7 días no se recuperan. Un recordatorio creado después de su propio disparo no genera un aviso retroactivo; si existía antes, el aviso se recupera aunque la app estuviera cerrada.
 7. **Acciones de notificación:** dependen del servidor D-Bus; GNOME las soporta. En entornos sin acciones, el aviso sigue visible pero sin botones.
 8. **Zona horaria:** si el usuario cambia la zona, los trabajos se regeneran en el siguiente tick; una alarma ya disparada no se repite.
 9. **Tema claro mínimo:** el diseño visual completo llega en F9.
 10. **APK:** F6 no genera APK nuevo; F7 añade el plugin Android.
+11. **Arranque oculto:** `--hidden` oculta la ventana en `setup`; en algunos compositores podría verse un parpadeo antes de ocultarse.
 
 ## 9. Revisión técnica independiente
 
-La primera revisión (commit `2a2167b`) fue **NO APROBABLE** por un P1 de doble aviso al guardar el evento, más varios P2. Correcciones aplicadas:
+La primera revisión (commit `2a2167b`) fue **NO APROBABLE** por un P1 de doble aviso al guardar el evento, más varios P2. La re-verificación encontró una variante del P1 al editar una sola ocurrencia. Correcciones aplicadas:
 
 | ID | Hallazgo | Resolución |
 |---|---|---|
-| P1 | Guardar el evento repetía un aviso ya disparado | `set_event_reminders` es idempotente; la reconciliación conserva los trabajos existentes y no recrea los pasados. Test de regresión. |
+| P1 | Guardar el evento repetía un aviso ya disparado | `set_event_reminders` conserva IDs por minuto; la reconciliación conserva los trabajos existentes y no recrea los pasados. Test de regresión. |
+| P1 | Editar el título de una ocurrencia borraba sus alarmas y repetía el aviso | Solo se borran jobs al cambiar fecha/hora, zona, todo el día o estado cancelado; tests con y sin snooze. |
+| P2 | Cambiar el conjunto de recordatorios duplicaba los que ya existían | Diff por minuto: se conservan IDs y jobs de los minutos que siguen; solo se eliminan los retirados. Test al añadir un recordatorio. |
+| P2 | Avisos nunca materializados se perdían | Se permite catch-up si el recordatorio se creó antes del disparo; si se creó después, no hay aviso retroactivo. |
 | P2 | El snooze se perdía al guardar | Los IDs se conservan si los minutos no cambian; test. |
 | P2 | Carrera al cargar recordatorios en el editor | Se espera a la query; error con reintento; se eliminó el remontaje por `key`. |
 | P2 | Borrar/mover una ocurrencia dejaba alarmas fantasma | Se eliminan los trabajos de la ocurrencia; test de borrado y movimiento. |
 | P2 | Notificación y clic con datos del maestro en ocurrencias movidas | Se usan override (título/hora) y la búsqueda cubre la fecha original y la nueva; test. |
 | P2 | Autostart inexistente en Flatpak con casilla rota | Comando `autostart_supported`; la casilla se oculta en Flatpak; test web. |
-| P2 | Sin límite de reintentos | Máximo 3 intentos; luego `dismissed`; test. |
+| P2 | Sin límite de reintentos | Máximo 3 intentos; `attempts` se reinicia al mostrar o posponer; test. |
 | P2 | El scheduler reescribía todo cada 10 s | Reconciliación por diff: solo actualiza/inserta/borra lo necesario. |
 | P2 | Editar «solo esta vez» cambiaba los recordatorios de la serie | Campo bloqueado con aviso y guardado de recordatorios omitido en ese alcance; test. |
 | P2 | Faltaban tests de IPC y migración | Tests IPC de recordatorios/snooze/descarte/ocurrencia y migración v6→v8. |
@@ -146,10 +151,12 @@ La primera revisión (commit `2a2167b`) fue **NO APROBABLE** por un P1 de doble 
 | P3 | Jobs huérfanos sin poda e índice ausente | Limpieza también sin recordatorios, poda a 90 días e índice por evento. |
 | P3 | Notificación en español con UI inglesa | Acciones según el idioma guardado. |
 | P3 | Warnings de query en tests | Mocks por defecto añadidos. |
+| P3 | Cobertura de `lib.rs` y acciones Flatpak | Evidencia nativa del scheduler/acciones; Flatpak verifica Notify; cobertura documentada. |
+| P3 | Sin evidencia de migración real v7→v8 | Archivo `migracion-v7-v8.txt` con base real migrada. |
 
 Limitaciones aceptadas: at-most-once, bloqueo breve del scheduler y cierre real no automatizado.
 
-**Veredicto final:** pendiente de re-verificación independiente.
+**Veredicto final:** pendiente de segunda re-verificación independiente.
 
 ## 10. Checklist de aceptación
 
