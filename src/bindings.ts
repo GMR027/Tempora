@@ -165,6 +165,11 @@ export type Event_Deserialize = {
 	seriesAllDay: boolean,
 	seriesStartLocal: string,
 	seriesEndLocal: string,
+	seriesTitle: string,
+	seriesDescription: string,
+	seriesLocation: string,
+	seriesUrl: string,
+	seriesStatus: string,
 };
 
 export type Event_Serialize = {
@@ -194,6 +199,11 @@ export type Event_Serialize = {
 	seriesAllDay: boolean,
 	seriesStartLocal: string,
 	seriesEndLocal: string,
+	seriesTitle: string,
+	seriesDescription: string,
+	seriesLocation: string,
+	seriesUrl: string,
+	seriesStatus: string,
 };
 
 export type Settings = {

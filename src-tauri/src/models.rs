@@ -78,4 +78,9 @@ pub struct Event {
     pub series_all_day: bool,
     pub series_start_local: String,
     pub series_end_local: String,
+    pub series_title: String,
+    pub series_description: String,
+    pub series_location: String,
+    pub series_url: String,
+    pub series_status: String,
 }

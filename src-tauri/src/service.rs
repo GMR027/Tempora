@@ -661,10 +661,10 @@ fn validate_recurrence(
                 let count: i64 = value.parse().map_err(|_| {
                     ServiceError::InvalidRecurrence("COUNT debe ser un entero".into())
                 })?;
-                if !(1..=10_000).contains(&count) {
-                    return Err(ServiceError::InvalidRecurrence(
-                        "COUNT debe estar entre 1 y 10000".into(),
-                    ));
+                if !(1..=MAX_OCCURRENCES as i64).contains(&count) {
+                    return Err(ServiceError::InvalidRecurrence(format!(
+                        "COUNT debe estar entre 1 y {MAX_OCCURRENCES}"
+                    )));
                 }
             }
             "UNTIL" => has_until = true,
@@ -678,11 +678,20 @@ fn validate_recurrence(
                     ));
                 }
             }
+            "BYHOUR" | "BYMINUTE" | "BYSECOND" => {
+                return Err(ServiceError::InvalidRecurrence(
+                    "las reglas por hora/minuto/segundo no están soportadas".into(),
+                ));
+            }
             "BYMONTHDAY" | "BYYEARDAY" | "BYWEEKNO" | "BYSETPOS"
-                if value.split(',').any(|item| item == "0") =>
+                if value.split(',').any(|item| {
+                    item.parse::<i64>()
+                        .map(|number| number == 0)
+                        .unwrap_or(false)
+                }) =>
             {
                 return Err(ServiceError::InvalidRecurrence(format!(
-                    "{key}=0 no es válido"
+                    "{key} no puede contener 0"
                 )));
             }
             "BYMONTHDAY" | "BYYEARDAY" | "BYWEEKNO" | "BYSETPOS" => {}
@@ -860,6 +869,11 @@ fn row_to_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<Event> {
     let end_local: String = row.get(9)?;
     let timezone: String = row.get(11)?;
     let calendar_id: String = row.get(1)?;
+    let title: String = row.get(2)?;
+    let description: String = row.get(3)?;
+    let location: String = row.get(4)?;
+    let url: String = row.get(5)?;
+    let status: String = row.get(12)?;
     let rrule: Option<String> = row.get(13)?;
 
     Ok(Event {
@@ -868,10 +882,10 @@ fn row_to_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<Event> {
         recurring: rrule.is_some(),
         rrule,
         calendar_id: calendar_id.clone(),
-        title: row.get(2)?,
-        description: row.get(3)?,
-        location: row.get(4)?,
-        url: row.get(5)?,
+        title: title.clone(),
+        description: description.clone(),
+        location: location.clone(),
+        url: url.clone(),
         start: if all_day {
             start_local.clone()
         } else {
@@ -882,12 +896,17 @@ fn row_to_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<Event> {
         end_local: end_local.clone(),
         all_day,
         timezone: timezone.clone(),
-        status: row.get(12)?,
+        status: status.clone(),
         series_calendar_id: calendar_id,
         series_timezone: timezone,
         series_all_day: all_day,
         series_start_local: start_local,
         series_end_local: end_local,
+        series_title: title,
+        series_description: description,
+        series_location: location,
+        series_url: url,
+        series_status: status,
     })
 }
 
@@ -1044,6 +1063,11 @@ fn load_overrides(
                 series_all_day: master.series_all_day,
                 series_start_local: master.series_start_local.clone(),
                 series_end_local: master.series_end_local.clone(),
+                series_title: master.series_title.clone(),
+                series_description: master.series_description.clone(),
+                series_location: master.series_location.clone(),
+                series_url: master.series_url.clone(),
+                series_status: master.series_status.clone(),
             },
         ))
     })?;
@@ -1197,14 +1221,17 @@ fn expand_recurring(
                     // ocurrencia en lugar de romper toda la consulta.
                     continue;
                 };
-                // Si el fin cae en el hueco, se conserva la duración real.
+                // Si el fin cae en el hueco, se conserva la duración real y el
+                // valor local se deriva del instante UTC resultante.
                 let end_utc =
                     to_utc(timezone, occurrence_end).unwrap_or(start_utc + base_duration_utc);
+                let start_display = format_local(start_utc.with_timezone(&timezone).naive_local());
+                let end_display = format_local(end_utc.with_timezone(&timezone).naive_local());
                 (
                     format_utc(start_utc),
                     format_utc(end_utc),
-                    format_local(local),
-                    format_local(occurrence_end),
+                    start_display,
+                    end_display,
                 )
             };
 
@@ -1238,6 +1265,11 @@ fn expand_recurring(
                 series_all_day: master.series_all_day,
                 series_start_local: master.series_start_local.clone(),
                 series_end_local: master.series_end_local.clone(),
+                series_title: master.series_title.clone(),
+                series_description: master.series_description.clone(),
+                series_location: master.series_location.clone(),
+                series_url: master.series_url.clone(),
+                series_status: master.series_status.clone(),
             }
         };
 
@@ -1431,6 +1463,11 @@ fn stored_to_event(
         series_all_day: master.series_all_day,
         series_start_local: master.series_start_local.clone(),
         series_end_local: master.series_end_local.clone(),
+        series_title: master.series_title.clone(),
+        series_description: master.series_description.clone(),
+        series_location: master.series_location.clone(),
+        series_url: master.series_url.clone(),
+        series_status: master.series_status.clone(),
     }
 }
 
@@ -2950,6 +2987,8 @@ mod tests {
                 .all(|event| event.start_local.ends_with("T01:30:00"))
         );
         assert_eq!(events[1].start, "2026-11-01T05:30:00Z");
+        assert_eq!(events[1].end_local, "2026-11-01T02:30:00");
+        assert_eq!(events[1].end, "2026-11-01T07:30:00Z");
     }
 
     #[test]
@@ -2970,8 +3009,10 @@ mod tests {
         assert_eq!(events.len(), 2);
         assert_eq!(events[1].start_local, "2026-03-08T01:30:00");
         assert_eq!(events[1].start, "2026-03-08T06:30:00Z");
-        // El fin local 02:30 no existe; se conserva la duración real.
+        // El fin local 02:30 no existe; se conserva la duración real y el
+        // valor local se deriva del instante UTC (03:30 EDT).
         assert_eq!(events[1].end, "2026-03-08T07:30:00Z");
+        assert_eq!(events[1].end_local, "2026-03-08T03:30:00");
     }
 
     #[test]
@@ -3110,6 +3151,9 @@ mod tests {
             "FREQ=DAILY;INTERVAL=0",
             "FREQ=DAILY;COUNT=2;UNTIL=20261231T235959Z",
             "FREQ=MONTHLY;BYMONTHDAY=0",
+            "FREQ=MONTHLY;BYMONTHDAY=+0",
+            "FREQ=MONTHLY;BYMONTHDAY=-0",
+            "FREQ=DAILY;BYHOUR=0,12",
         ] {
             let input = recurring_input(&calendar.id, "2026-12-14T09:00", "2026-12-14T10:00", rule);
             assert!(
@@ -3146,6 +3190,50 @@ mod tests {
         assert_eq!(events.len(), 50 * 31);
         let threshold = if cfg!(debug_assertions) { 300 } else { 50 };
         assert!(elapsed.as_millis() < threshold, "tardó {elapsed:?}");
+    }
+
+    #[test]
+    fn borrar_serie_limpia_excepciones() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let master = create_event(
+            &mut conn,
+            &recurring_input(
+                &calendar.id,
+                "2026-12-14T09:00",
+                "2026-12-14T10:00",
+                "FREQ=DAILY;COUNT=3",
+            ),
+        )
+        .expect("crear");
+        delete_event_occurrence(&mut conn, &master.id, "2026-12-15T09:00:00").expect("excluir");
+
+        let mut input = event_input(&calendar.id);
+        input.title = "Excepción".into();
+        input.start = "2026-12-16T09:00".into();
+        input.end = "2026-12-16T10:00".into();
+        update_event_occurrence(&mut conn, &master.id, "2026-12-16T09:00:00", &input)
+            .expect("override");
+
+        delete_event(&mut conn, &master.id).expect("borrar serie");
+
+        let active_overrides: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM event_overrides
+                 WHERE event_id = ?1 AND deleted_at IS NULL",
+                [&master.id],
+                |row| row.get(0),
+            )
+            .expect("overrides activos");
+        let exdates: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM event_exdates WHERE event_id = ?1",
+                [&master.id],
+                |row| row.get(0),
+            )
+            .expect("exdates");
+        assert_eq!(active_overrides, 0);
+        assert_eq!(exdates, 0);
     }
 
     #[test]

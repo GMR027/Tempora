@@ -108,6 +108,11 @@ export default function EventEditor({
       setCalendarId(event.seriesCalendarId);
       setTimezone(event.seriesTimezone);
       setAllDay(event.seriesAllDay);
+      setTitle(event.seriesTitle);
+      setDescription(event.seriesDescription);
+      setLocation(event.seriesLocation);
+      setUrl(event.seriesUrl);
+      setStatus(event.seriesStatus);
       setStart(
         event.seriesAllDay
           ? event.seriesStartLocal.slice(0, 10)
@@ -120,6 +125,11 @@ export default function EventEditor({
       setCalendarId(event.calendarId);
       setTimezone(event.timezone);
       setAllDay(event.allDay);
+      setTitle(event.title);
+      setDescription(event.description);
+      setLocation(event.location);
+      setUrl(event.url);
+      setStatus(event.status);
       setStart(event.allDay ? event.startLocal.slice(0, 10) : event.startLocal.slice(0, 16));
       setEnd(event.allDay ? event.endLocal.slice(0, 10) : event.endLocal.slice(0, 16));
     }

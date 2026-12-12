@@ -26,6 +26,16 @@ type EventRow = {
   allDay: boolean;
   timezone: string;
   status: string;
+  seriesCalendarId: string;
+  seriesTimezone: string;
+  seriesAllDay: boolean;
+  seriesStartLocal: string;
+  seriesEndLocal: string;
+  seriesTitle: string;
+  seriesDescription: string;
+  seriesLocation: string;
+  seriesUrl: string;
+  seriesStatus: string;
 };
 
 /**
@@ -162,6 +172,16 @@ function installTauriMock() {
               allDay: input.allDay,
               timezone: input.timezone,
               status: input.status,
+              seriesCalendarId: input.calendarId,
+              seriesTimezone: input.timezone,
+              seriesAllDay: input.allDay,
+              seriesStartLocal: input.start,
+              seriesEndLocal: input.end,
+              seriesTitle: input.title,
+              seriesDescription: input.description,
+              seriesLocation: input.location,
+              seriesUrl: input.url,
+              seriesStatus: input.status,
             };
             state.events.push(event);
             first ??= event;
@@ -194,6 +214,11 @@ function installTauriMock() {
             Object.assign(event, input, {
               startLocal: input.start ?? event.startLocal,
               endLocal: input.end ?? event.endLocal,
+              seriesTitle: input.title ?? event.seriesTitle,
+              seriesDescription: input.description ?? event.seriesDescription,
+              seriesLocation: input.location ?? event.seriesLocation,
+              seriesUrl: input.url ?? event.seriesUrl,
+              seriesStatus: input.status ?? event.seriesStatus,
             });
           }
           return matches[0];
@@ -267,4 +292,24 @@ test("crea una serie diaria y la muestra en el calendario", async ({ page }) => 
   await page.screenshot({
     path: "docs/reportes/fase-3/evidencia/recurrencia-e2e.png",
   });
+});
+
+test("edita todas las ocurrencias de una serie", async ({ page }) => {
+  await page.addInitScript(installTauriMock);
+  await page.goto("/");
+
+  await page.getByRole("button", { name: "Empezar" }).click();
+  await page.getByRole("button", { name: "Nuevo evento" }).click();
+  await page.getByLabel("Título").fill("Serie global");
+  await page.getByLabel("Recurrencia").selectOption("DAILY");
+  await page.getByRole("button", { name: "Guardar evento" }).click();
+
+  await page.getByText("Serie global").first().click();
+  await page.getByRole("radio", { name: "Todas las ocurrencias" }).click();
+  await page.getByLabel("Título").fill("Serie maestra");
+  await page.getByRole("button", { name: "Guardar evento" }).click();
+
+  await expect(page.getByText("Serie maestra").first()).toBeVisible();
+  expect(await page.getByText("Serie maestra").count()).toBeGreaterThan(1);
+  await expect(page.getByText("Serie global")).toHaveCount(0);
 });

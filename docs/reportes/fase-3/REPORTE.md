@@ -20,7 +20,7 @@ La fase se apoya en una **suite de oro** de reglas, pruebas property-based, caso
 | IPC | `update_event_occurrence`, `delete_event_occurrence` | Hecho |
 | UI | Selector de recurrencia y alcance «esta vez / todas» | Hecho |
 | Integración | Identidad única de instancia en FullCalendar | Hecho |
-| Pruebas | 75 Rust, 32 web y 3 E2E Playwright | Hecho |
+| Pruebas | 76 Rust, 32 web y 4 E2E Playwright | Hecho |
 | Rendimiento | 5 años en 2,80 ms; 50 series en 9,80 ms; 10k eventos en 5,58 ms | Hecho |
 | Builds | Linux, Flatpak y APK actualizados | Hecho |
 
@@ -32,7 +32,7 @@ La fase se apoya en una **suite de oro** de reglas, pruebas property-based, caso
 - La clave de ocurrencia es hora local naive en la zona del evento, o fecha para todo el día.
 - Frecuencias soportadas: `DAILY`, `WEEKLY`, `MONTHLY`, `YEARLY`; se rechazan las de hora/minuto/segundo.
 - Límite: 5 000 ocurrencias por evento y consulta; si la regla las supera antes del final del rango se devuelve un error.
-- Editar «todas» actualiza el maestro y limpia overrides/EXDATE; editar «esta vez» crea un override.
+- Editar «todas» actualiza el maestro y limpia overrides/EXDATE solo si cambia la regla o el ancla temporal; editar «esta vez» crea un override.
 - Borrar «esta vez» inserta un EXDATE; borrar «todas» elimina lógicamente el maestro.
 
 ### Política DST
@@ -53,14 +53,14 @@ La fase se apoya en una **suite de oro** de reglas, pruebas property-based, caso
 
 | Suite | Resultado |
 |---|---|
-| `cargo test` | 75/75 |
+| `cargo test` | 76/76 |
 | `vitest run --coverage` | 32/32 |
-| Playwright E2E | 3/3 |
-| Cobertura Rust (total) | 95,31 % líneas |
-| Cobertura Rust (servicio) | 95,73 % líneas |
+| Playwright E2E | 4/4 |
+| Cobertura Rust (total) | 95,41 % líneas |
+| Cobertura Rust (servicio) | 95,86 % líneas |
 | Cobertura Rust (comandos) | 94,98 % líneas |
 | Cobertura Rust (DB) | 99,42 % líneas |
-| Cobertura web | 87,98 % líneas, 79,60 % ramas |
+| Cobertura web | 86,79 % líneas, 79,60 % ramas |
 | `tsc`, ESLint, Prettier, Clippy, fmt | Limpios |
 
 Casos de la suite de oro: diaria con intervalo, semanal cada dos semanas, segundo lunes del mes, último día del mes, segundo domingo de marzo, varios días por semana, UNTIL/COUNT, bisiesto, DST de primavera/otoño, EXDATE, override y edición «todas».
@@ -98,7 +98,7 @@ Verificado además: mover la última ocurrencia con UNTIL, todo el día en media
 | `evidencia/rendimiento-10k.txt` | Consulta de 10 000 eventos |
 | `evidencia/cobertura-rust.txt` | Cobertura Rust |
 | `evidencia/cobertura-web.txt` | Cobertura web |
-| `evidencia/e2e-verificacion.txt` | Salida de Playwright (3/3) |
+| `evidencia/e2e-verificacion.txt` | Salida de Playwright (4/4) |
 | `evidencia/rpm-verificacion.txt` | RPM, metadatos y SHA-256 |
 | `evidencia/apk-verificacion.txt` | Firma, SDK, ABI y SHA-256 |
 
@@ -108,24 +108,25 @@ Sin P0. El revisor encontró 2 P1, 4 P2 y 7 P3; los P1/P2 y los P3 relevantes se
 
 | ID | Hallazgo | Resolución |
 |---|---|---|
-| P1-1 | Fin de ocurrencia en hueco DST rompía la consulta | La ocurrencia sin inicio válido se omite; si el fin cae en el hueco se conserva la duración real. Prueba NY 01:30–02:30. |
+| P1-1 | Fin de ocurrencia en hueco DST rompía la consulta | El motor puede desplazar el inicio al siguiente instante válido; si no hay inicio válido se omite. Si el fin cae en el hueco se conserva la duración real y se deriva el valor local del UTC. Prueba NY 01:30–02:30 con `end_local` coherente. |
 | P1-2 | «Todas» por defecto reescribía la serie con la instancia | Alcance por defecto «esta vez»; al elegir «todas» el editor usa el inicio/fin/calendario/zona del maestro (`series*`). Editar solo textos conserva excepciones; mover la serie las limpia. Pruebas UI y de servicio. |
 | P2-1 | Borrar calendario con override ocultaba la instancia | `delete_calendar` cuenta también overrides activos. Test. |
 | P2-2 | Mover una ocurrencia con UNTIL fallaba | La excepción no valida el RRULE contra su nueva fecha; se conserva la regla del maestro. Test. |
-| P2-3 | Todo el día en medianoche DST se rechazaba | El ancla RRULE solo se calcula si hay regla. Test Santiago/La Habana. |
+| P2-3 | Todo el día en medianoche DST se rechazaba | El ancla RRULE solo se calcula si hay regla. Test Santiago. |
 | P2-4 | Reglas infinitas generaban 5 000 ocurrencias por consulta | `.before(fin + padding)` y prueba de 50 series en 9,80 ms. |
 | P3-1 | Todo el día recurrente se filtraba por UTC | Se comparan fechas locales del rango. Test México. |
 | P3-2 | Bordes RRULE (COUNT/INTERVAL/BYMONTHDAY) | Validación explícita y tests. |
 | P3-3 | DST de otoño no probado en series | Test de serie que cruza noviembre en NY y ADR actualizado. |
 | P3-4 | Evidencia E2E incompleta | 3/3 E2E, edición de una instancia y módulo mock con maestro+occurrenceId; migración v3→v4 con evento. |
 | P3-5 | Borrado maestro dejaba excepciones | Se soft-deletean overrides y se limpian EXDATE en la misma transacción. |
-| P3-6 | Opción «Personalizada» sin editor | Solo se muestra para reglas personalizadas existentes; no se ofrece en creación. |
+| P3-6 | Opción «Personalizada» sin editor | Se eliminó de la creación; la opción residual no se ofrece para reglas nuevas. |
 | P3-7 | Claves de ocurrencia no validadas | `occurrence_exists` valida la clave contra la regla antes de editar/borrar; test de clave inválida. |
+| P3-8 | Limpieza de excepciones al borrar sin test | Test de serie con EXDATE y override, borrado del maestro y verificación de limpieza. |
 
 ## 10. Bugs conocidos y limitaciones
 
 1. **Presets, no editor RRULE completo:** la UI ofrece las frecuencias comunes; reglas personalizadas se aceptan por API y se validan en Rust.
-2. **Editar «todas» limpia excepciones:** evita claves huérfanas, pero descarta ediciones individuales previas; documentado en ADR 0007.
+2. **Editar «todas» limpia excepciones solo si cambia la regla o el ancla:** los cambios de texto/estado las conservan; documentado en ADR 0007.
 3. **Sin «esta y siguientes»:** solo «esta vez» y «todas» en F3.
 4. **Sin RDATE ni editor de EXDATE:** los EXDATE se crean al borrar una instancia.
 5. **Límite de 5 000 ocurrencias:** una regla infinita en un rango muy amplio devuelve un error explícito.

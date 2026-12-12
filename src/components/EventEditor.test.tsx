@@ -36,6 +36,11 @@ const event: Event = {
   seriesAllDay: false,
   seriesStartLocal: "2026-12-14T09:00:00",
   seriesEndLocal: "2026-12-14T10:00:00",
+  seriesTitle: "Reunión",
+  seriesDescription: "",
+  seriesLocation: "",
+  seriesUrl: "",
+  seriesStatus: "confirmed",
 };
 
 function renderCreate(onSave = vi.fn().mockResolvedValue(undefined)) {

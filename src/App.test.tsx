@@ -112,6 +112,11 @@ const series: CalendarEvent = {
   seriesAllDay: false,
   seriesStartLocal: "2026-12-14T09:00:00",
   seriesEndLocal: "2026-12-14T10:00:00",
+  seriesTitle: "Serie maestra",
+  seriesDescription: "",
+  seriesLocation: "",
+  seriesUrl: "",
+  seriesStatus: "confirmed",
 };
 
 const meeting: CalendarEvent = {
@@ -134,8 +139,13 @@ const meeting: CalendarEvent = {
   seriesCalendarId: "c-personal",
   seriesTimezone: "America/Mexico_City",
   seriesAllDay: false,
-  seriesStartLocal: "2026-12-14T09:00:00",
-  seriesEndLocal: "2026-12-14T10:00:00",
+  seriesStartLocal: "2026-12-14T10:00:00",
+  seriesEndLocal: "2026-12-14T11:00:00",
+  seriesTitle: "Reunión",
+  seriesDescription: "Sala 1",
+  seriesLocation: "Oficina",
+  seriesUrl: "",
+  seriesStatus: "confirmed",
 };
 
 function renderApp() {
@@ -422,6 +432,7 @@ describe("App F1", () => {
     await user.click(screen.getByRole("radio", { name: "Todas las ocurrencias" }));
     const start = screen.getByLabelText("Inicio");
     expect(start).toHaveValue("2026-12-14T09:00");
+    expect(screen.getByLabelText("Título")).toHaveValue("Serie maestra");
 
     const title = screen.getByLabelText("Título");
     await user.clear(title);
