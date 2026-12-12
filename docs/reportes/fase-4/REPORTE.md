@@ -1,0 +1,131 @@
+# F4 · Tareas y búsqueda — Reporte
+
+**Fecha:** 2026-12-12
+**Rama:** `fase/4-tareas-busqueda`
+**Estado:** En revisión independiente
+**Alcance:** CRUD de tareas con estado, prioridad y vencimiento; vista y superposición en el calendario; búsqueda FTS5 sin acentos con filtros y resultados agrupados.
+
+## 1. Resumen
+
+F4 añade dos bloques que comparten el mismo núcleo local-first. Las tareas viven en SQLite con vencimiento opcional, prioridad de 0 a 3 y estados `pending`, `completed` y `cancelled`; se pueden crear, editar, completar, reabrir y borrar desde la barra lateral o desde el calendario. Las tareas pendientes con vencimiento se dibujan como franjas de todo el día en las vistas de mes, semana, día y agenda.
+
+La búsqueda usa FTS5 con `unicode61 remove_diacritics 2`: «reunion» encuentra «Reunión» y «cafe» encuentra «Café». El índice se mantiene con disparadores sobre `events` y `tasks`, por lo que las altas, ediciones y bajas lógicas no dejan resultados obsoletos. Los resultados se agrupan en eventos y tareas y admiten filtros de calendario y de rango de fechas.
+
+## 2. Entregables
+
+| Área | Entregable | Estado |
+|---|---|---|
+| Migración | `0005_tasks_search.sql`: `tasks`, `search_index` FTS5, disparadores y backfill | Hecho |
+| Servicio | CRUD de tareas, transiciones de estado, validaciones y búsqueda | Hecho |
+| IPC | `list_tasks`, `create_task`, `update_task`, `set_task_status`, `delete_task`, `search` | Hecho |
+| UI tareas | Panel lateral, editor modal, completar/reabrir y borrar con confirmación | Hecho |
+| Superposición | Tareas pendientes con vencimiento como eventos de todo el día | Hecho |
+| UI búsqueda | Buscador con debounce, filtros y resultados agrupados | Hecho |
+| Pruebas | 88 Rust, 55 web y 6 E2E Playwright | Hecho |
+| Rendimiento | Búsqueda con 10 000 entidades en 1,55 ms (release) | Hecho |
+| Builds | Linux, Flatpak y APK actualizados | Pendiente |
+
+## 3. Modelo y reglas
+
+- `tasks` guarda `calendar_id`, título, descripción, estado, prioridad, `due_local` opcional, `completed_at`, campos de sincronización y baja lógica.
+- Estados: `pending`, `completed`, `cancelled`. Al completar se registra `completed_at`; al reabrir o cancelar se limpia.
+- Prioridad: 0 sin prioridad, 1 baja, 2 media, 3 alta.
+- Vencimiento: fecha local `YYYY-MM-DD` entre 1900 y 2200; sin hora.
+- Un calendario con tareas activas no se puede eliminar, igual que con eventos.
+- `search_index` es una tabla FTS5 normal con `kind`, `entity_id`, `calendar_id`, título y cuerpo; el tokenizador elimina diacríticos.
+- Los disparadores de `events` y `tasks` mantienen el índice en alta, edición y baja lógica. La migración rellena el índice con los eventos existentes.
+- La consulta del usuario se convierte en tokens alfanuméricos con búsqueda por prefijo; la sintaxis de FTS5 nunca se ejecuta.
+- Sin texto, se puede buscar solo con filtros de calendario o fechas. El rango de fechas exige «desde» y «hasta».
+- En eventos con rango se devuelve la primera ocurrencia que cae dentro; en series sin rango se devuelve el maestro.
+- Límite de 50 resultados por grupo; se consideran hasta 500 coincidencias FTS por entidad.
+
+## 4. Interfaz
+
+- **Panel de tareas:** contador de pendientes, creación, edición, casilla para completar/reabrir, filtro «Mostrar terminadas», vencimiento atrasado en rojo y prioridad.
+- **Editor de tarea:** título, calendario, vencimiento, prioridad, estado y descripción; borrado con confirmación.
+- **Calendario:** las tareas pendientes con vencimiento se superponen como franjas de todo el día con borde discontinuo; no se arrastran ni redimensionan.
+- **Buscador:** campo en la cabecera, atajo `Ctrl+K`, debounce de 200 ms, filtros de calendario, desde y hasta, y resultados agrupados en Eventos y Tareas. Al pulsar un resultado se abre el editor correspondiente.
+- **Invalidación:** cualquier cambio en eventos o tareas invalida las consultas de calendario, tareas y búsqueda.
+
+## 5. Pruebas
+
+| Suite | Resultado |
+|---|---|
+| `cargo test` | 88/88 |
+| `vitest run --coverage` | 55/55 |
+| Playwright E2E | 6/6 |
+| Cobertura Rust (total) | 95,35 % líneas |
+| Cobertura Rust (servicio) | 95,61 % líneas |
+| Cobertura Rust (comandos) | 94,94 % líneas |
+| Cobertura Rust (DB) | 99,50 % líneas |
+| Cobertura web | 88,37 % líneas, 81,60 % ramas |
+| `tsc`, ESLint, Prettier, Clippy, fmt | Limpios |
+
+Casos cubiertos:
+
+- Migración v4→v5 con backfill del índice y borrado lógico que retira el documento.
+- CRUD de tareas, orden por estado/vencimiento/prioridad y transiciones `pending → completed → pending → cancelled`.
+- Validación de título, prioridad, estado, fecha y calendario; tarea ajena y calendario con tareas.
+- Búsqueda sin acentos en título y cuerpo, mayúsculas, símbolos de FTS5 y resultados agrupados.
+- Filtros por calendario y fechas; tareas sin vencimiento excluidas de un rango; rangos inválidos o incompletos.
+- Consistencia del índice tras crear, editar y borrar eventos y tareas.
+- Serie recurrente: maestro sin rango y ocurrencia concreta con filtro de fecha.
+- Búsqueda con 10 000 entidades y E2E de tareas, superposición, completar y búsqueda sin acentos.
+
+## 6. Rendimiento
+
+| Medición | Resultado |
+|---|---|
+| Búsqueda «indice 4999» con 10 000 entidades (release) | **1,55 ms** |
+| Límite de la puerta | 200 ms |
+
+La prueba inserta 5 000 eventos y 5 000 tareas, busca un término que coincide con una de cada grupo y mide solo la consulta.
+
+## 7. Verificación manual
+
+- Una base de F3 migra a esquema 5, crea `tasks` y `search_index` y conserva eventos y calendarios.
+- Crear una tarea con vencimiento la muestra en el panel y en el calendario; completarla la retira de pendientes y de la superposición.
+- Buscar «cafe» encuentra «Café de equipo»; tras renombrarlo a «Té de equipo», «cafe» no devuelve nada y «te» lo encuentra.
+- El buscador abre el editor de evento o de tarea al pulsar un resultado.
+- La captura nativa queda pendiente si la sesión gráfica sigue bloqueada; las capturas E2E cubren panel, superposición y resultados.
+
+## 8. Evidencia
+
+| Archivo | Contenido |
+|---|---|
+| `evidencia/tareas-e2e.png` | Panel y superposición de una tarea en FullCalendar |
+| `evidencia/busqueda-e2e.png` | Resultados agrupados de búsqueda |
+| `evidencia/rendimiento-busqueda-10k.txt` | Búsqueda con 10 000 entidades |
+| `evidencia/cobertura-rust.txt` | Cobertura Rust |
+| `evidencia/cobertura-web.txt` | Cobertura web |
+| `evidencia/e2e-verificacion.txt` | Salida de Playwright (6/6) |
+
+## 9. Revisión técnica independiente
+
+Pendiente de completar.
+
+## 10. Bugs conocidos y limitaciones
+
+1. **Búsqueda de excepciones:** el índice guarda el maestro del evento; una instancia con título propio solo se encuentra por el título del maestro.
+2. **Rango de fechas completo:** la búsqueda por fechas exige «desde» y «hasta»; con un solo extremo no se aplica el filtro.
+3. **Sin búsqueda avanzada:** no hay operadores, comodines manuales ni filtros por estado o prioridad en F4.
+4. **Tareas sin hora:** el vencimiento es una fecha local; no hay recordatorio ni hora límite.
+5. **Límite de resultados:** 50 por grupo; suficiente para la UI, ampliable por API.
+6. **Captura nativa pendiente** si la sesión gráfica sigue bloqueada.
+
+## 11. Checklist de aceptación
+
+- [x] Migración de tareas e índice FTS5 con backfill
+- [x] CRUD de tareas y transiciones de estado
+- [x] Panel de tareas y superposición en el calendario
+- [x] Búsqueda sin acentos con filtros y resultados agrupados
+- [x] Índice consistente tras CRUD y borrado
+- [x] Búsqueda con 10 000 entidades por debajo de 200 ms
+- [x] Pruebas Rust, web y E2E en verde
+- [ ] Builds Linux, Flatpak y APK
+- [ ] Revisión independiente resuelta
+- [ ] Aprobación explícita del usuario
+
+## 12. Propuesta para F5
+
+F5 · Portabilidad de datos + checkpoint Android: import/export `.ics` con deduplicación por UID, backups automáticos y restauración, ajustes completos e i18n es/en, y prueba del núcleo completo en un teléfono Android físico. Puerta: ningún dato perdido; hito A aprobado.
