@@ -2,7 +2,7 @@
 
 **Fecha:** 2026-12-12
 **Rama:** `fase/5-portabilidad`
-**Estado:** En revisión independiente
+**Estado:** En revisión independiente; pendiente de veredicto final
 **Alcance:** import/export `.ics`, backups automáticos y restauración, ajustes completos, i18n es/en, archivos vía portal en Flatpak y smoke del núcleo en Android.
 
 ## 1. Resumen
@@ -81,7 +81,7 @@ Casos cubiertos:
 - Tarea «Tarea Android» creada, visible en el panel y contador.
 - Búsqueda «Android» devuelve evento y tarea.
 - Capturas en `evidencia/android-*.png`.
-- ICS en Android: importación por selector de archivos del sistema y exportación por hoja de compartir/portapapeles/texto; pendiente de la prueba final en el dispositivo por inestabilidad del puerto ADB.
+- ICS en Android: importación por selector de archivos del sistema y exportación por hoja de compartir/portapapeles/texto. La prueba runtime queda pendiente para F10 por inestabilidad del ADB; el usuario lo aceptó explícitamente.
 
 ## 7. Evidencia
 
@@ -109,7 +109,10 @@ Casos cubiertos:
 6. **Tema claro mínimo:** el sistema visual completo llega en F9.
 7. **Errores del backend:** los mensajes de validación de Rust siguen en español; los códigos permiten traducirlos en una fase posterior.
 8. **DURATION:** se usan `DTEND`/`DUE`; un VEVENT solo con `DURATION` recibe una hora de fin por defecto.
-9. **Importación por elementos:** un error a mitad no revierte los elementos ya importados; el reporte lo indica y reimportar es idempotente por UID.
+9. **Importación por elementos:** un error a mitad no revierte los elementos ya importados; el reporte lo indica, se crea un backup `pre-import` y reimportar es idempotente por UID.
+10. **ICS sin UID:** se genera un UID nuevo; un archivo no conforme que se reimporte puede duplicar.
+11. **Backup diario al arrancar:** si la app permanece abierta más de 24 h no se crea otra copia automática hasta reiniciar.
+12. **APK de fase:** el APK de F5 es debug; la firma release y el QA final llegan en F10.
 
 ## 9. Revisión técnica independiente
 
@@ -122,7 +125,8 @@ Pendiente de completar.
 - [x] Backups automáticos, rotación y restauración validada
 - [x] Ajustes completos y calendario predeterminado
 - [x] i18n es/en
-- [x] Layout responsive y APK probado en Android
+- [x] Layout responsive y núcleo probado en Android
+- [x] ICS Android implementado; prueba runtime aceptada como pendiente F10
 - [x] Pruebas Rust, web y E2E en verde
 - [x] Builds Linux, Flatpak y APK finales
 - [ ] Revisión independiente
