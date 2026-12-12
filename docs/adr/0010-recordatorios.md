@@ -15,7 +15,7 @@ F6 necesita avisar de eventos aunque la ventana esté cerrada, con varios record
 - `alarm_jobs` materializa cada aviso por ocurrencia: `(reminder_id, occurrence_local)` es único. Estados: `scheduled`, `fired`, `snoozed`, `dismissed`, `cancelled`.
 - `attempts` cuenta los reintentos de notificación y se añade en la migración 0008.
 - La ocurrencia usa la clave local de la serie (o `start_local` del evento simple), por lo que una serie diaria recibe una alarma por día.
-- Editar recordatorios conserva los IDs de los minutos que siguen; solo elimina los retirados. Editar el título de una ocurrencia no toca sus alarmas. Borrar o cambiar fecha/hora de una ocurrencia elimina sus trabajos.
+- Editar recordatorios conserva los IDs de los minutos que siguen; solo elimina los retirados. Editar el título de una ocurrencia no toca sus alarmas. Borrar una ocurrencia elimina sus trabajos; cambiar su fecha/hora regenera los programados y conserva pospuestos/disparados; cancelar descarta programados/pospuestos y conserva el historial disparado.
 
 ### Scheduler
 

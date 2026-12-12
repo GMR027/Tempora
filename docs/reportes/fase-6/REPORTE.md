@@ -2,7 +2,7 @@
 
 **Fecha:** 2026-12-12
 **Rama:** `fase/6-recordatorios-linux`
-**Estado:** En revisión independiente; cuarta ronda de correcciones aplicada, pendiente re-verificación
+**Estado:** Aprobable por revisión independiente; pendiente de aprobación del usuario
 **Alcance:** recordatorios múltiples, `alarm_jobs`, scheduler Rust, notificaciones de escritorio, snooze, modo oculto, autostart, instancia única y recuperación tras suspensión.
 
 ## 1. Resumen
@@ -71,7 +71,7 @@ Casos cubiertos:
 - Serie diaria con una alarma por ocurrencia y limpieza al borrar el evento.
 - **Regresión del P1:** tras disparar, guardar los mismos recordatorios conserva IDs y no repite el aviso.
 - **Regresión del P2:** el snooze sobrevive a guardar el evento.
-- Borrar o mover una ocurrencia elimina sus alarmas y el clic encuentra la ocurrencia movida.
+- Borrar una ocurrencia elimina sus alarmas; mover regenera las programadas y conserva pospuestas/disparadas; cancelar descarta programadas/pospuestas. El clic encuentra la ocurrencia movida.
 - Resolución de la ocurrencia al abrir una notificación.
 - Alarma atrasada tras suspensión: se dispara una vez al reanudar.
 - Recurrencia diaria en `Europe/Madrid` cruzando el cambio de hora: 08:00Z, 07:00Z, 07:00Z.
@@ -135,7 +135,7 @@ La primera revisión (commit `2a2167b`) fue **NO APROBABLE** por un P1 de doble 
 | ID | Hallazgo | Resolución |
 |---|---|---|
 | P1 | Guardar el evento repetía un aviso ya disparado | `set_event_reminders` conserva IDs por minuto; la reconciliación conserva los trabajos existentes y no recrea los pasados. Test de regresión. |
-| P1 | Editar el título de una ocurrencia borraba sus alarmas y repetía el aviso | Solo se borran jobs programados/pospuestos al cambiar fecha/hora, zona, todo el día o cancelar; los disparados se conservan. Tests con y sin snooze. |
+| P1 | Editar el título de una ocurrencia borraba sus alarmas y repetía el aviso | Al cambiar fecha/hora solo se regeneran los jobs programados; los pospuestos y disparados se conservan. Cancelar descarta programados/pospuestos y conserva el historial disparado. Tests con y sin snooze. |
 | P1 | Una ocurrencia movida lejos no se podía volver a editar | El estado actual se lee directamente de `event_overrides`; test de mover 5 días y volver a editar/mover. |
 | P2 | Cambiar la hora podía repetir un aviso ya disparado o perder el snooze | Los jobs `fired`/`dismissed` y los `snoozed` se conservan; solo se regeneran los programados. Cancelar descarta programados/pospuestos. Tests de mover tras disparar y con snooze. |
 | P2 | Catch-up sin test | Tests dinámicos para aviso recuperado y recordatorio retroactivo omitido. |
@@ -143,7 +143,7 @@ La primera revisión (commit `2a2167b`) fue **NO APROBABLE** por un P1 de doble 
 | P2 | Avisos nunca materializados se perdían | Se permite catch-up si el recordatorio se creó antes del disparo; si se creó después, no hay aviso retroactivo. |
 | P2 | El snooze se perdía al guardar | Los IDs se conservan si los minutos no cambian; test. |
 | P2 | Carrera al cargar recordatorios en el editor | Se espera a la query; error con reintento; se eliminó el remontaje por `key`. |
-| P2 | Borrar/mover una ocurrencia dejaba alarmas fantasma | Se eliminan los trabajos de la ocurrencia; test de borrado y movimiento. |
+| P2 | Borrar/mover una ocurrencia dejaba alarmas fantasma | Borrar elimina sus trabajos; mover regenera programados y conserva pospuestos/disparados; tests. |
 | P2 | Notificación y clic con datos del maestro en ocurrencias movidas | Se usan override (título/hora) y la búsqueda cubre la fecha original y la nueva; test. |
 | P2 | Autostart inexistente en Flatpak con casilla rota | Comando `autostart_supported`; la casilla se oculta en Flatpak; test web. |
 | P2 | Sin límite de reintentos | Máximo 3 intentos; `attempts` se reinicia al mostrar o posponer; test. |
@@ -158,9 +158,9 @@ La primera revisión (commit `2a2167b`) fue **NO APROBABLE** por un P1 de doble 
 | P3 | Sin evidencia de migración real v7→v8 | Archivo `migracion-v7-v8.txt` con base real migrada. |
 | P3 | La limpieza de recordatorios duplicados no se ejecutaba si el conjunto no cambiaba | La comparación usa el número de filas existentes y conserva una por minuto; test. |
 
-Limitaciones aceptadas: at-most-once, bloqueo breve del scheduler y cierre real no automatizado.
+Limitaciones aceptadas: at-most-once, bloqueo breve del scheduler, cierre real no automatizado, autostart Flatpak oculto y cobertura de `lib.rs`/acciones Flatpak.
 
-**Veredicto final:** pendiente de cuarta re-verificación independiente.
+**Veredicto final:** **APROBABLE** en la quinta verificación independiente; sin P0/P1/P2 abiertos.
 
 ## 10. Checklist de aceptación
 
@@ -178,7 +178,7 @@ Limitaciones aceptadas: at-most-once, bloqueo breve del scheduler y cierre real 
 - [x] Flatpak notifica
 - [x] Pruebas Rust, web y E2E en verde
 - [x] Builds RPM y Flatpak finales
-- [ ] Re-verificación independiente
+- [x] Revisión independiente (APROBABLE, sin P0/P1/P2 abiertos)
 - [ ] Aprobación explícita del usuario
 
 ## 11. Propuesta para F7
