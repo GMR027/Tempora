@@ -143,7 +143,8 @@ La limitación de excepciones no indexadas por título propio sigue documentada;
 6. **Límite de resultados:** 50 por grupo y hasta 10 000 coincidencias FTS por tipo; suficiente para la UI, ampliable por API.
 7. **Series enormes en rangos amplios:** si una serie supera el límite de 5 000 ocurrencias, se omite de los resultados de búsqueda sin abortar el resto.
 8. **Navegación avanzada:** flechas dentro de resultados y retorno/trampa de foco en modales quedan para F9.
-9. **Captura nativa con datos de demostración:** usa una copia de la base local con tareas sembradas, no la base personal.
+9. **Selección de eventos:** con texto y rango se procesan las coincidencias por relevancia FTS y se corta al llegar a 50; después se ordenan por fecha. No se recorren todos los maestros para elegir los 50 más antiguos.
+10. **Captura nativa con datos de demostración:** usa una copia de la base local con tareas sembradas, no la base personal.
 
 ## 11. Checklist de aceptación
 
