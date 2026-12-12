@@ -31,7 +31,7 @@ La fase se apoya en una **suite de oro** de reglas, pruebas property-based, caso
 - `event_overrides` guarda una instantánea de una instancia editada, única por `(event_id, occurrence_local)`.
 - La clave de ocurrencia es hora local naive en la zona del evento, o fecha para todo el día.
 - Frecuencias soportadas: `DAILY`, `WEEKLY`, `MONTHLY`, `YEARLY`; se rechazan las de hora/minuto/segundo.
-- Límite: 5 000 ocurrencias por evento y consulta; si la regla las supera antes del final del rango se devuelve un error.
+- Límite: 5 000 ocurrencias devueltas por evento y consulta; `COUNT` admite hasta 5 000. Si se superan, se devuelve un error explícito.
 - Editar «todas» actualiza el maestro y limpia overrides/EXDATE solo si cambia la regla o el ancla temporal; editar «esta vez» crea un override.
 - Borrar «esta vez» inserta un EXDATE; borrar «todas» elimina lógicamente el maestro.
 
@@ -117,7 +117,7 @@ Sin P0. El revisor encontró 2 P1, 4 P2 y 7 P3; los P1/P2 y los P3 relevantes se
 | P3-1 | Todo el día recurrente se filtraba por UTC | Se comparan fechas locales del rango. Test México. |
 | P3-2 | Bordes RRULE (COUNT/INTERVAL/BYMONTHDAY) | Validación explícita y tests. |
 | P3-3 | DST de otoño no probado en series | Test de serie que cruza noviembre en NY y ADR actualizado. |
-| P3-4 | Evidencia E2E incompleta | 3/3 E2E, edición de una instancia y módulo mock con maestro+occurrenceId; migración v3→v4 con evento. |
+| P3-4 | Evidencia E2E incompleta | 4/4 E2E, edición de instancia y de toda la serie, mock con maestro+series*; migración v3→v4 con evento. |
 | P3-5 | Borrado maestro dejaba excepciones | Se soft-deletean overrides y se limpian EXDATE en la misma transacción. |
 | P3-6 | Opción «Personalizada» sin editor | Se eliminó de la creación; la opción residual no se ofrece para reglas nuevas. |
 | P3-7 | Claves de ocurrencia no validadas | `occurrence_exists` valida la clave contra la regla antes de editar/borrar; test de clave inválida. |

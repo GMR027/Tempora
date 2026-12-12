@@ -1175,7 +1175,11 @@ fn expand_recurring(
         .rrule(validated)
         .after(search_start)
         .before(search_end)
-        .all(MAX_OCCURRENCES);
+        .all(MAX_OCCURRENCES + 1);
+
+    if result.dates.len() > MAX_OCCURRENCES as usize {
+        return Err(ServiceError::RecurrenceTooLarge);
+    }
 
     let mut output = Vec::new();
     let mut generated = std::collections::HashSet::new();
@@ -1303,14 +1307,6 @@ fn expand_recurring(
             value.rrule = master.rrule.clone();
             output.push(value);
         }
-    }
-
-    if result.limited
-        && let Some(last) = result.dates.last()
-        && let Some(last_end_utc) = to_utc(timezone, last.naive_local() + duration)
-        && last_end_utc < range_end
-    {
-        return Err(ServiceError::RecurrenceTooLarge);
     }
 
     Ok(output)
@@ -3153,7 +3149,11 @@ mod tests {
             "FREQ=MONTHLY;BYMONTHDAY=0",
             "FREQ=MONTHLY;BYMONTHDAY=+0",
             "FREQ=MONTHLY;BYMONTHDAY=-0",
+            "FREQ=MONTHLY;BYMONTHDAY=00",
             "FREQ=DAILY;BYHOUR=0,12",
+            "FREQ=DAILY;BYMINUTE=15",
+            "FREQ=DAILY;BYSECOND=30",
+            "FREQ=DAILY;COUNT=5001",
         ] {
             let input = recurring_input(&calendar.id, "2026-12-14T09:00", "2026-12-14T10:00", rule);
             assert!(
