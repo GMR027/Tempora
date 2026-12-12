@@ -2,7 +2,7 @@
 
 **Fecha:** 2026-12-11
 **Rama:** `fase/1-calendarios`
-**Estado:** En revisión; revisión independiente resuelta, pendiente de aprobación del usuario
+**Estado:** Aprobada por el usuario el 2026-12-11
 **Alcance:** primera funcionalidad visible; sin eventos todavía.
 
 ## 1. Resumen
