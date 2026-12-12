@@ -1816,11 +1816,17 @@ pub fn update_event_occurrence(
         "DELETE FROM event_exdates WHERE event_id = ?1 AND occurrence_local = ?2",
         params![event_id, occurrence_id],
     )?;
-    if timing_changed {
+    if stored.status == "cancelled" {
         tx.execute(
             "DELETE FROM alarm_jobs
              WHERE event_id = ?1 AND occurrence_local = ?2
                AND state IN ('scheduled', 'snoozed')",
+            params![event_id, occurrence_id],
+        )?;
+    } else if timing_changed {
+        tx.execute(
+            "DELETE FROM alarm_jobs
+             WHERE event_id = ?1 AND occurrence_local = ?2 AND state = 'scheduled'",
             params![event_id, occurrence_id],
         )?;
     }
@@ -2237,7 +2243,7 @@ fn reminder_rows(
     let mut statement = conn.prepare(
         "SELECT id, event_id, minutes_before FROM reminders
          WHERE user_id = ?1 AND event_id = ?2 AND deleted_at IS NULL
-         ORDER BY minutes_before",
+         ORDER BY minutes_before, created_at, id",
     )?;
     let rows = statement.query_map(params![user_id, event_id], |row| {
         Ok(Reminder {
@@ -2276,7 +2282,7 @@ pub fn set_event_reminders(
         .iter()
         .map(|reminder| (reminder.minutes_before, reminder.clone()))
         .collect();
-    if current.len() == unique.len() && unique.iter().all(|value| current.contains_key(value)) {
+    if existing.len() == unique.len() && unique.iter().all(|value| current.contains_key(value)) {
         return Ok(existing);
     }
 
@@ -6408,6 +6414,102 @@ mod tests {
                 .expect("sin repetición")
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn mover_una_ocurrencia_con_snooze_conserva_el_snooze() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let mut input = recurring_input(
+            &calendar.id,
+            "2026-12-14T10:00",
+            "2026-12-14T11:00",
+            "FREQ=DAILY;COUNT=2",
+        );
+        input.timezone = "UTC".into();
+        let event = create_event(&mut conn, &input).expect("serie");
+        set_event_reminders(&mut conn, &event.id, &[0]).expect("recordatorio");
+        let start = DateTime::parse_from_rfc3339("2026-12-14T09:00:00Z")
+            .expect("fecha")
+            .with_timezone(&Utc);
+        sync_alarm_jobs(&mut conn, start).expect("sincronizar");
+        let due_at = DateTime::parse_from_rfc3339("2026-12-14T10:00:00Z")
+            .expect("fecha")
+            .with_timezone(&Utc);
+        let due = take_due_alarms(&mut conn, due_at).expect("disparar");
+        snooze_alarm_at(&mut conn, &due[0].id, 10, due_at).expect("posponer");
+
+        let events = list_events(&conn, "2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z", "UTC")
+            .expect("eventos");
+        let first = events
+            .iter()
+            .find(|event| event.start_local.starts_with("2026-12-14T10:00"))
+            .expect("primera");
+        let mut moved = event_input(&calendar.id);
+        moved.timezone = "UTC".into();
+        moved.start = "2026-12-14T15:00".into();
+        moved.end = "2026-12-14T16:00".into();
+        update_event_occurrence(&mut conn, &event.id, &first.occurrence_id, &moved)
+            .expect("mover con snooze");
+
+        let state: (String, String) = conn
+            .query_row(
+                "SELECT state, trigger_utc FROM alarm_jobs WHERE id = ?1",
+                [&due[0].id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("snooze conservado");
+        assert_eq!(state.0, "snoozed");
+        assert_eq!(state.1, "2026-12-14T10:10:00Z");
+        sync_alarm_jobs(&mut conn, due_at).expect("resincronizar");
+        assert!(
+            take_due_alarms(&mut conn, due_at + chrono::Duration::minutes(5))
+                .expect("antes")
+                .is_empty()
+        );
+        assert_eq!(
+            take_due_alarms(&mut conn, due_at + chrono::Duration::minutes(10))
+                .expect("snooze")
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn limpia_recordatorios_duplicados_antiguos() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let mut input = event_input(&calendar.id);
+        input.timezone = "UTC".into();
+        let event = create_event(&mut conn, &input).expect("evento");
+        set_event_reminders(&mut conn, &event.id, &[0]).expect("recordatorio");
+        let user_id: String = conn
+            .query_row(
+                "SELECT id FROM users WHERE deleted_at IS NULL LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .expect("usuario");
+        conn.execute(
+            "INSERT INTO reminders
+                (id, user_id, event_id, minutes_before, created_at, updated_at, revision, origin)
+             VALUES ('duplicado', ?1, ?2, 0, '2099-01-01T00:00:00Z',
+                     '2099-01-01T00:00:00Z', 1, 'local')",
+            params![user_id, event.id],
+        )
+        .expect("duplicado");
+
+        let cleaned = set_event_reminders(&mut conn, &event.id, &[0]).expect("limpiar");
+        assert_eq!(cleaned.len(), 1);
+        let active: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM reminders
+                 WHERE event_id = ?1 AND deleted_at IS NULL",
+                [&event.id],
+                |row| row.get(0),
+            )
+            .expect("recordatorios activos");
+        assert_eq!(active, 1);
     }
 
     #[test]

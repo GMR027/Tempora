@@ -1,5 +1,5 @@
 == Flatpak F6 ==
-2026-12-12T15:38:42-07:00
+2026-12-12T15:52:13-07:00
 
                  ID: io.github.gmr027.tempora
          Referencia: app/io.github.gmr027.tempora/aarch64/master
@@ -12,8 +12,8 @@
 Tiempo de ejecución: org.gnome.Platform/aarch64/50
                 Sdk: org.gnome.Sdk/aarch64/50
 
-             Commit: f69ba5b80c6e3d465a6cf0aa6874851c87ce78bfae68d2f4e30bd5a8d6…
-              Padre: 30c25707ac433cdb0c0e23ea819ce0340983645cf066e3591af6b56314…
+             Commit: 381c279d494c568c198ed2a9180e424888e7e2d3fc9c411fed1de014e1…
+              Padre: f69ba5b80c6e3d465a6cf0aa6874851c87ce78bfae68d2f4e30bd5a8d6…
              Asunto: Export io.github.gmr027.tempora
 
 -rwxr-xr-x. 3 edgar edgar 12737712 dic 31  1969 /app/bin/tempora

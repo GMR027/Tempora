@@ -50,7 +50,7 @@ F6 necesita avisar de eventos aunque la ventana esté cerrada, con varios record
 ## Consecuencias
 
 - Guardar un evento sin cambiar sus recordatorios no reemplaza sus IDs, conserva el snooze y no repite avisos.
-- Editar solo metadatos de una ocurrencia conserva sus avisos disparados y pospuestos; mover su fecha/hora sí los regenera.
+- Editar solo metadatos de una ocurrencia conserva sus avisos disparados y pospuestos; mover su fecha/hora regenera los programados y conserva los pospuestos/disparados.
 - Los avisos no se duplican al editar: un trabajo ya disparado no se recrea. Un cambio real de recordatorio conserva los disparados y genera los nuevos según su trigger y la fecha de creación del recordatorio.
 - Política **at-most-once** deliberada: el trabajo se marca `fired` antes de mostrar la notificación. Si el proceso muere entre ambos pasos, ese aviso se pierde; se prefirió no arriesgar notificaciones duplicadas. Un fallo controlado de `notify-rust` sí se reintenta.
 - El scheduler mantiene el mutex de SQLite durante la reconciliación. La ventana es acotada y el diff reduce escrituras, pero en calendarios muy grandes puede notarse un bloqueo breve cada 10 s.
