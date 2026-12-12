@@ -21,9 +21,9 @@ La búsqueda usa FTS5 con `unicode61 remove_diacritics 2`: «reunion» encuentra
 | UI tareas | Panel lateral, editor modal, completar/reabrir y borrar con confirmación | Hecho |
 | Superposición | Tareas pendientes con vencimiento como eventos de todo el día | Hecho |
 | UI búsqueda | Buscador con debounce, filtros y resultados agrupados | Hecho |
-| Pruebas | 88 Rust, 55 web y 6 E2E Playwright | Hecho |
+| Pruebas | 89 Rust, 55 web y 6 E2E Playwright | Hecho |
 | Rendimiento | Búsqueda con 10 000 entidades en 1,54 ms (release) | Hecho |
-| Builds | Linux, Flatpak y APK actualizados | Pendiente |
+| Builds | Linux, Flatpak y APK actualizados | Hecho |
 
 ## 3. Modelo y reglas
 
@@ -37,7 +37,7 @@ La búsqueda usa FTS5 con `unicode61 remove_diacritics 2`: «reunion» encuentra
 - La consulta del usuario se convierte en tokens alfanuméricos con búsqueda por prefijo; la sintaxis de FTS5 nunca se ejecuta.
 - Sin texto, se puede buscar solo con filtros de calendario o fechas. El rango de fechas exige «desde» y «hasta».
 - En eventos con rango se devuelve la primera ocurrencia que cae dentro; en series sin rango se devuelve el maestro.
-- Límite de 50 resultados por grupo; se consideran hasta 500 coincidencias FTS por entidad.
+- Límite de 50 resultados por grupo; se consideran hasta 500 coincidencias FTS por tipo.
 - Decisiones de diseño en [`docs/adr/0008-busqueda-fts5.md`](../../adr/0008-busqueda-fts5.md).
 
 ## 4. Interfaz
@@ -52,11 +52,11 @@ La búsqueda usa FTS5 con `unicode61 remove_diacritics 2`: «reunion» encuentra
 
 | Suite | Resultado |
 |---|---|
-| `cargo test` | 88/88 |
+| `cargo test` | 89/89 |
 | `vitest run --coverage` | 55/55 |
 | Playwright E2E | 6/6 |
-| Cobertura Rust (total) | 95,59 % líneas |
-| Cobertura Rust (servicio) | 95,91 % líneas |
+| Cobertura Rust (total) | 95,58 % líneas |
+| Cobertura Rust (servicio) | 95,90 % líneas |
 | Cobertura Rust (comandos) | 94,94 % líneas |
 | Cobertura Rust (DB) | 99,50 % líneas |
 | Cobertura web | 88,18 % líneas, 81,54 % ramas |
@@ -102,6 +102,9 @@ La prueba inserta 5 000 eventos y 5 000 tareas, busca un término que coincide c
 | `evidencia/cobertura-web.txt` | Cobertura web |
 | `evidencia/e2e-verificacion.txt` | Salida de Playwright (6/6) |
 | `evidencia/verificacion-manual.txt` | Esquema, tareas sembradas e índice FTS en la captura nativa |
+| `evidencia/rpm-verificacion.txt` | RPM, metadatos y SHA-256 |
+| `evidencia/flatpak-verificacion.txt` | Flatpak, runtime y WebKitGTK |
+| `evidencia/apk-verificacion.txt` | Firma, SDK, ABI y SHA-256 |
 
 ## 9. Revisión técnica independiente
 
@@ -110,11 +113,12 @@ Pendiente de completar.
 ## 10. Bugs conocidos y limitaciones
 
 1. **Búsqueda de excepciones:** el índice guarda el maestro del evento; una instancia con título propio solo se encuentra por el título del maestro.
-2. **Rango de fechas completo:** la búsqueda por fechas exige «desde» y «hasta»; con un solo extremo no se aplica el filtro.
-3. **Sin búsqueda avanzada:** no hay operadores, comodines manuales ni filtros por estado o prioridad en F4.
-4. **Tareas sin hora:** el vencimiento es una fecha local; no hay recordatorio ni hora límite.
-5. **Límite de resultados:** 50 por grupo; suficiente para la UI, ampliable por API.
-6. **Captura nativa con datos de demostración:** usa una copia de la base local con tareas sembradas, no la base personal.
+2. **Series terminadas:** sin filtro de fechas, una serie concluida sigue apareciendo como maestro; con rango de fechas se comprueba su expansión real.
+3. **Rango de fechas completo:** la búsqueda por fechas exige «desde» y «hasta»; con un solo extremo no se aplica el filtro.
+4. **Sin búsqueda avanzada:** no hay operadores, comodines manuales ni filtros por estado o prioridad en F4.
+5. **Tareas sin hora:** el vencimiento es una fecha local; no hay recordatorio ni hora límite.
+6. **Límite de resultados:** 50 por grupo; suficiente para la UI, ampliable por API.
+7. **Captura nativa con datos de demostración:** usa una copia de la base local con tareas sembradas, no la base personal.
 
 ## 11. Checklist de aceptación
 
@@ -125,7 +129,7 @@ Pendiente de completar.
 - [x] Índice consistente tras CRUD y borrado
 - [x] Búsqueda con 10 000 entidades por debajo de 200 ms
 - [x] Pruebas Rust, web y E2E en verde
-- [ ] Builds Linux, Flatpak y APK
+- [x] Builds Linux, Flatpak y APK
 - [ ] Revisión independiente resuelta
 - [ ] Aprobación explícita del usuario
 

@@ -2078,20 +2078,53 @@ pub fn search(
     let mut masters: Vec<Event> = Vec::new();
     if let Some(matcher) = &matcher {
         for id in fts_ids(conn, "event", matcher)? {
-            if let Some(event) = get_event(conn, &id)? {
-                masters.push(event);
+            let Some(event) = get_event(conn, &id)? else {
+                continue;
+            };
+            if let Some(filter) = calendar_filter
+                && event.calendar_id != filter
+            {
+                // Solo merece la pena expandir un maestro de otro calendario
+                // si alguna excepción se movió al calendario filtrado.
+                let has_override: i64 = conn.query_row(
+                    "SELECT count(*) FROM event_overrides
+                     WHERE event_id = ?1 AND calendar_id = ?2 AND deleted_at IS NULL",
+                    params![event.id, filter],
+                    |row| row.get(0),
+                )?;
+                if date_filter.is_none() || has_override == 0 {
+                    continue;
+                }
             }
+            masters.push(event);
         }
     } else {
+        // Si hay filtro de calendario y fechas, también hay que considerar
+        // maestros de otros calendarios que tengan una excepción movida al
+        // calendario filtrado. Así no se expanden series irrelevantes.
         let mut statement = conn.prepare(
-            "SELECT id, calendar_id, title, description, location, url,
-                    start_utc, end_utc, start_local, end_local, all_day, timezone, status, rrule
-             FROM events
-             WHERE user_id = ?1 AND deleted_at IS NULL
-             ORDER BY start_utc, title",
+            "SELECT e.id, e.calendar_id, e.title, e.description, e.location, e.url,
+                    e.start_utc, e.end_utc, e.start_local, e.end_local, e.all_day,
+                    e.timezone, e.status, e.rrule
+             FROM events e
+             WHERE e.user_id = ?1 AND e.deleted_at IS NULL
+               AND (
+                 ?2 IS NULL
+                 OR e.calendar_id = ?2
+                 OR (?3 = 1 AND EXISTS (
+                       SELECT 1 FROM event_overrides o
+                       WHERE o.event_id = e.id AND o.calendar_id = ?2
+                         AND o.deleted_at IS NULL
+                     ))
+               )
+             ORDER BY e.start_utc, e.title",
         )?;
+        let allow_override = i64::from(date_filter.is_some());
         masters = statement
-            .query_map([&user_id], row_to_event)?
+            .query_map(
+                params![user_id, calendar_filter, allow_override],
+                row_to_event,
+            )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
     }
 
@@ -4334,6 +4367,52 @@ mod tests {
         )
         .expect("calendario del maestro");
         assert!(results.events.is_empty());
+    }
+
+    #[test]
+    fn busqueda_filtrada_ignora_series_de_otros_calendarios() {
+        let mut conn = onboarded();
+        let personal = default_calendar(&conn);
+        let work = create_calendar(&mut conn, "Trabajo", "#0ea5e9").expect("calendario");
+
+        let mut input = recurring_input(
+            &personal.id,
+            "2000-01-01T09:00",
+            "2000-01-01T10:00",
+            "FREQ=DAILY",
+        );
+        input.title = "Serie larga".into();
+        let master = create_event(&mut conn, &input).expect("serie");
+
+        let results = search(
+            &conn,
+            "",
+            Some(&work.id),
+            Some("2026-12-14"),
+            Some("2026-12-14"),
+            "America/Mexico_City",
+        )
+        .expect("la serie de otro calendario no debe romper la búsqueda");
+        assert!(results.events.is_empty());
+
+        let mut moved = input.clone();
+        moved.calendar_id = work.id.clone();
+        moved.start = "2026-12-14T09:00".into();
+        moved.end = "2026-12-14T10:00".into();
+        update_event_occurrence(&mut conn, &master.id, "2026-12-14T09:00:00", &moved)
+            .expect("mover instancia");
+
+        let results = search(
+            &conn,
+            "",
+            Some(&work.id),
+            Some("2026-12-14"),
+            Some("2026-12-14"),
+            "America/Mexico_City",
+        )
+        .expect("la excepción movida sí debe aparecer");
+        assert_eq!(results.events.len(), 1);
+        assert_eq!(results.events[0].calendar_id, work.id);
     }
 
     #[test]

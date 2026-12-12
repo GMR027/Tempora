@@ -1,12 +1,12 @@
    Compiling tempora v0.1.0 (/home/edgar/Documentos/programacion/Tempora/src-tauri)
-    Finished `release` profile [optimized] target(s) in 56.30s
+    Finished `release` profile [optimized] target(s) in 56.44s
      Running unittests src/lib.rs (src-tauri/target/release/build/tempora/b9fe76bea73b8498/out/tempora_lib-b9fe76bea73b8498)
 
 running 1 test
-búsqueda con 10 000 entidades: 1.538927ms
+búsqueda con 10 000 entidades: 1.541344ms
 test service::tests::busqueda_con_diez_mil_entidades_es_rapida ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.28s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 88 filtered out; finished in 0.28s
 
      Running unittests src/main.rs (src-tauri/target/release/build/tempora/aa77437a9ae9f1bb/out/tempora-aa77437a9ae9f1bb)
 

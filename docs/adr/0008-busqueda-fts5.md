@@ -15,7 +15,7 @@ La búsqueda debe encontrar eventos y tareas por título, descripción y ubicaci
 - **Consulta saneada:** el texto del usuario se divide en tokens alfanuméricos y se convierte en prefijos entre comillas. La sintaxis de FTS5 nunca se interpreta como código de búsqueda.
 - **Filtros sobre las tablas de origen:** el texto se busca en FTS5 y los filtros de calendario y fechas se aplican al cargar las entidades reales. Así el índice no duplica estado que pueda quedar obsoleto.
 - **Series recurrentes:** con filtro de fechas se devuelve la primera ocurrencia que cae en el rango, expandida por el motor de F3; sin filtro se devuelve el maestro.
-- **Límites:** hasta 500 coincidencias FTS por entidad y 50 resultados por grupo.
+- **Límites:** hasta 500 coincidencias FTS por tipo y 50 resultados por grupo.
 
 ## Consecuencias
 
