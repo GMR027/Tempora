@@ -1,7 +1,7 @@
 //! Apertura de la base SQLite y ejecución de migraciones versionadas.
 //!
-//! Rust es el único dueño de la base de datos (ADR 0002). En F0 solo existe
-//! `app_meta`; las tablas del dominio se añaden en F1 con nuevas migraciones.
+//! Rust es el único dueño de la base de datos (ADR 0002). Las tablas del
+//! dominio se crean y evolucionan con migraciones versionadas.
 
 use std::path::Path;
 

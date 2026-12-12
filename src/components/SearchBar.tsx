@@ -68,7 +68,6 @@ export default function SearchBar({
         timezone,
       ),
     enabled,
-    placeholderData: (previous) => previous,
   });
 
   const results = searchQuery.data;
@@ -92,6 +91,8 @@ export default function SearchBar({
   return (
     <div className="relative" ref={containerRef} role="search">
       <input
+        aria-controls="panel-busqueda"
+        aria-expanded={open}
         aria-label="Buscar"
         className="w-56 rounded border border-neutral-600 bg-neutral-950 px-3 py-1.5 text-sm placeholder:text-neutral-500"
         onChange={(event) => {
@@ -115,6 +116,8 @@ export default function SearchBar({
         <div
           aria-label="Panel de búsqueda"
           className="absolute right-0 z-40 mt-2 w-[min(30rem,calc(100vw-2rem))] space-y-3 rounded-lg border border-neutral-700 bg-neutral-900 p-4 shadow-xl"
+          id="panel-busqueda"
+          role="region"
         >
           <div className="grid gap-2 sm:grid-cols-3">
             <label className="block text-xs">

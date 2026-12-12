@@ -22,7 +22,7 @@ La búsqueda usa FTS5 con `unicode61 remove_diacritics 2`: «reunion» encuentra
 | Superposición | Tareas pendientes con vencimiento como eventos de todo el día | Hecho |
 | UI búsqueda | Buscador con debounce, filtros y resultados agrupados | Hecho |
 | Pruebas | 88 Rust, 55 web y 6 E2E Playwright | Hecho |
-| Rendimiento | Búsqueda con 10 000 entidades en 1,55 ms (release) | Hecho |
+| Rendimiento | Búsqueda con 10 000 entidades en 1,54 ms (release) | Hecho |
 | Builds | Linux, Flatpak y APK actualizados | Pendiente |
 
 ## 3. Modelo y reglas
@@ -38,6 +38,7 @@ La búsqueda usa FTS5 con `unicode61 remove_diacritics 2`: «reunion» encuentra
 - Sin texto, se puede buscar solo con filtros de calendario o fechas. El rango de fechas exige «desde» y «hasta».
 - En eventos con rango se devuelve la primera ocurrencia que cae dentro; en series sin rango se devuelve el maestro.
 - Límite de 50 resultados por grupo; se consideran hasta 500 coincidencias FTS por entidad.
+- Decisiones de diseño en [`docs/adr/0008-busqueda-fts5.md`](../../adr/0008-busqueda-fts5.md).
 
 ## 4. Interfaz
 
@@ -54,11 +55,11 @@ La búsqueda usa FTS5 con `unicode61 remove_diacritics 2`: «reunion» encuentra
 | `cargo test` | 88/88 |
 | `vitest run --coverage` | 55/55 |
 | Playwright E2E | 6/6 |
-| Cobertura Rust (total) | 95,35 % líneas |
-| Cobertura Rust (servicio) | 95,61 % líneas |
+| Cobertura Rust (total) | 95,59 % líneas |
+| Cobertura Rust (servicio) | 95,91 % líneas |
 | Cobertura Rust (comandos) | 94,94 % líneas |
 | Cobertura Rust (DB) | 99,50 % líneas |
-| Cobertura web | 88,37 % líneas, 81,60 % ramas |
+| Cobertura web | 88,18 % líneas, 81,54 % ramas |
 | `tsc`, ESLint, Prettier, Clippy, fmt | Limpios |
 
 Casos cubiertos:
@@ -76,7 +77,7 @@ Casos cubiertos:
 
 | Medición | Resultado |
 |---|---|
-| Búsqueda «indice 4999» con 10 000 entidades (release) | **1,55 ms** |
+| Búsqueda «indice 4999» con 10 000 entidades (release) | **1,54 ms** |
 | Límite de la puerta | 200 ms |
 
 La prueba inserta 5 000 eventos y 5 000 tareas, busca un término que coincide con una de cada grupo y mide solo la consulta.
@@ -87,18 +88,20 @@ La prueba inserta 5 000 eventos y 5 000 tareas, busca un término que coincide c
 - Crear una tarea con vencimiento la muestra en el panel y en el calendario; completarla la retira de pendientes y de la superposición.
 - Buscar «cafe» encuentra «Café de equipo»; tras renombrarlo a «Té de equipo», «cafe» no devuelve nada y «te» lo encuentra.
 - El buscador abre el editor de evento o de tarea al pulsar un resultado.
-- La captura nativa queda pendiente si la sesión gráfica sigue bloqueada; las capturas E2E cubren panel, superposición y resultados.
+- Captura nativa en Linux con la app real: panel de tareas, superposición en el mes y eventos de F3 conviviendo.
 
 ## 8. Evidencia
 
 | Archivo | Contenido |
 |---|---|
+| `evidencia/nativo-linux.png` | App real en Linux: panel de tareas y superposición |
 | `evidencia/tareas-e2e.png` | Panel y superposición de una tarea en FullCalendar |
 | `evidencia/busqueda-e2e.png` | Resultados agrupados de búsqueda |
 | `evidencia/rendimiento-busqueda-10k.txt` | Búsqueda con 10 000 entidades |
 | `evidencia/cobertura-rust.txt` | Cobertura Rust |
 | `evidencia/cobertura-web.txt` | Cobertura web |
 | `evidencia/e2e-verificacion.txt` | Salida de Playwright (6/6) |
+| `evidencia/verificacion-manual.txt` | Esquema, tareas sembradas e índice FTS en la captura nativa |
 
 ## 9. Revisión técnica independiente
 
@@ -111,7 +114,7 @@ Pendiente de completar.
 3. **Sin búsqueda avanzada:** no hay operadores, comodines manuales ni filtros por estado o prioridad en F4.
 4. **Tareas sin hora:** el vencimiento es una fecha local; no hay recordatorio ni hora límite.
 5. **Límite de resultados:** 50 por grupo; suficiente para la UI, ampliable por API.
-6. **Captura nativa pendiente** si la sesión gráfica sigue bloqueada.
+6. **Captura nativa con datos de demostración:** usa una copia de la base local con tareas sembradas, no la base personal.
 
 ## 11. Checklist de aceptación
 

@@ -337,6 +337,9 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        if (editor || taskEditor) {
+          return;
+        }
         event.preventDefault();
         searchInputRef.current?.focus();
         return;

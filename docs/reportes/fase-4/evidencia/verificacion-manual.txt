@@ -1,0 +1,23 @@
+== Verificación manual F4 ==
+fecha: 2026-12-12T06:24:01-07:00
+
+== esquema ==
+5
+search_index
+tasks
+
+== tareas sembradas ==
+title                     status     priority  due_local 
+------------------------  ---------  --------  ----------
+Pagar renta               completed  2         2026-12-05
+Preparar informe mensual  pending    3         2026-12-15
+Comprar café              pending    1         2026-12-20
+
+== índice FTS ==
+kind  title                   
+----  ------------------------
+task  Comprar café            
+task  Preparar informe mensual
+
+== captura nativa ==
+-rw-r--r--. 1 edgar edgar 298K dic 12 06:20 docs/reportes/fase-4/evidencia/nativo-linux.png

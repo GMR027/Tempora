@@ -2078,13 +2078,7 @@ pub fn search(
     let mut masters: Vec<Event> = Vec::new();
     if let Some(matcher) = &matcher {
         for id in fts_ids(conn, "event", matcher)? {
-            let Some(event) = get_event(conn, &id)? else {
-                continue;
-            };
-            if calendar_filter
-                .map(|calendar_id| event.calendar_id == calendar_id)
-                .unwrap_or(true)
-            {
+            if let Some(event) = get_event(conn, &id)? {
                 masters.push(event);
             }
         }
@@ -2094,17 +2088,24 @@ pub fn search(
                     start_utc, end_utc, start_local, end_local, all_day, timezone, status, rrule
              FROM events
              WHERE user_id = ?1 AND deleted_at IS NULL
-               AND (?2 IS NULL OR calendar_id = ?2)
              ORDER BY start_utc, title",
         )?;
         masters = statement
-            .query_map(params![user_id, calendar_filter], row_to_event)?
+            .query_map([&user_id], row_to_event)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
     }
 
+    let matches_calendar = |calendar_id: &str| {
+        calendar_filter
+            .map(|filter| filter == calendar_id)
+            .unwrap_or(true)
+    };
+
     for master in masters {
         let (Some(range_start), Some(range_end)) = (range_start, range_end) else {
-            events.push(master);
+            if matches_calendar(&master.calendar_id) {
+                events.push(master);
+            }
             continue;
         };
 
@@ -2121,16 +2122,21 @@ pub fn search(
                 &overrides,
             )?;
             occurrences.sort_by(|left, right| left.start.cmp(&right.start));
-            if let Some(first) = occurrences.into_iter().next() {
+            if let Some(first) = occurrences
+                .into_iter()
+                .find(|occurrence| matches_calendar(&occurrence.calendar_id))
+            {
                 events.push(first);
             }
-        } else if event_overlaps(
-            &master,
-            range_start,
-            range_end,
-            &range_start_date,
-            &range_end_date,
-        ) {
+        } else if matches_calendar(&master.calendar_id)
+            && event_overlaps(
+                &master,
+                range_start,
+                range_end,
+                &range_start_date,
+                &range_end_date,
+            )
+        {
             events.push(master);
         }
     }
@@ -3958,6 +3964,10 @@ mod tests {
         task.title = "Pagar luz".into();
         create_task(&mut conn, &task).expect("tarea");
 
+        let mut enye = task_input(&calendar.id);
+        enye.title = "Año nuevo".into();
+        create_task(&mut conn, &enye).expect("eñe");
+
         let results =
             search(&conn, "reunion", None, None, None, "America/Mexico_City").expect("buscar");
         assert_eq!(results.events.len(), 1);
@@ -3972,9 +3982,17 @@ mod tests {
             search(&conn, "juntas", None, None, None, "America/Mexico_City").expect("cuerpo");
         assert_eq!(results.events.len(), 1);
 
+        let results =
+            search(&conn, "oficina", None, None, None, "America/Mexico_City").expect("ubicación");
+        assert_eq!(results.events.len(), 1);
+
         let results = search(&conn, "luz", None, None, None, "America/Mexico_City").expect("tarea");
         assert_eq!(results.tasks.len(), 1);
         assert_eq!(results.tasks[0].title, "Pagar luz");
+
+        let results = search(&conn, "ano", None, None, None, "America/Mexico_City").expect("eñe");
+        assert_eq!(results.tasks.len(), 1);
+        assert_eq!(results.tasks[0].title, "Año nuevo");
 
         // La sintaxis de FTS5 escrita por el usuario no se ejecuta.
         let results =
@@ -4001,6 +4019,13 @@ mod tests {
         beta.end = "2026-12-14T13:00".into();
         create_event(&mut conn, &beta).expect("beta");
 
+        let mut all_day = event_input(&personal.id);
+        all_day.title = "Todo el día".into();
+        all_day.all_day = true;
+        all_day.start = "2026-12-14".into();
+        all_day.end = "2026-12-15".into();
+        create_event(&mut conn, &all_day).expect("todo el día");
+
         let mut gamma = task_input(&work.id);
         gamma.title = "Gamma".into();
         gamma.due_local = Some("2026-12-20".into());
@@ -4020,7 +4045,7 @@ mod tests {
             "America/Mexico_City",
         )
         .expect("calendario");
-        assert_eq!(results.events.len(), 1);
+        assert_eq!(results.events.len(), 2);
         assert_eq!(results.tasks.len(), 1);
         assert_eq!(results.tasks[0].title, "Delta");
 
@@ -4058,6 +4083,29 @@ mod tests {
             "America/Mexico_City",
         )
         .expect("otro día");
+        assert!(results.events.is_empty());
+
+        let results = search(
+            &conn,
+            "todo",
+            None,
+            Some("2026-12-14"),
+            Some("2026-12-14"),
+            "America/Mexico_City",
+        )
+        .expect("todo el día incluido");
+        assert_eq!(results.events.len(), 1);
+        assert!(results.events[0].all_day);
+
+        let results = search(
+            &conn,
+            "todo",
+            None,
+            Some("2026-12-15"),
+            Some("2026-12-15"),
+            "America/Mexico_City",
+        )
+        .expect("fin exclusivo");
         assert!(results.events.is_empty());
 
         let results = search(
@@ -4111,13 +4159,35 @@ mod tests {
             1
         );
 
+        assert_eq!(
+            search(&conn, "sala", None, None, None, "America/Mexico_City")
+                .expect("descripción")
+                .events
+                .len(),
+            1
+        );
+
         input.title = "Té verde".into();
+        input.description = "Terraza".into();
         update_event(&mut conn, &event.id, &input).expect("editar");
         assert!(
             search(&conn, "cafe", None, None, None, "America/Mexico_City")
                 .expect("café")
                 .events
                 .is_empty()
+        );
+        assert!(
+            search(&conn, "sala", None, None, None, "America/Mexico_City")
+                .expect("descripción antigua")
+                .events
+                .is_empty()
+        );
+        assert_eq!(
+            search(&conn, "terraza", None, None, None, "America/Mexico_City")
+                .expect("descripción nueva")
+                .events
+                .len(),
+            1
         );
         assert_eq!(
             search(&conn, "te", None, None, None, "America/Mexico_City")
@@ -4137,6 +4207,7 @@ mod tests {
 
         let mut task = task_input(&calendar.id);
         task.title = "Comprar café".into();
+        task.description = "Oficina".into();
         let task = create_task(&mut conn, &task).expect("tarea");
         assert_eq!(
             search(&conn, "cafe", None, None, None, "America/Mexico_City")
@@ -4145,13 +4216,27 @@ mod tests {
                 .len(),
             1
         );
+        assert_eq!(
+            search(&conn, "oficina", None, None, None, "America/Mexico_City")
+                .expect("descripción de tarea")
+                .tasks
+                .len(),
+            1
+        );
 
         let mut updated = task_input(&calendar.id);
         updated.title = "Comprar té".into();
+        updated.description = "Casa".into();
         update_task(&mut conn, &task.id, &updated).expect("editar tarea");
         assert!(
             search(&conn, "cafe", None, None, None, "America/Mexico_City")
                 .expect("café")
+                .tasks
+                .is_empty()
+        );
+        assert!(
+            search(&conn, "oficina", None, None, None, "America/Mexico_City")
+                .expect("descripción antigua de tarea")
                 .tasks
                 .is_empty()
         );
@@ -4183,7 +4268,7 @@ mod tests {
             "FREQ=DAILY;COUNT=3",
         );
         input.title = "Serie buscable".into();
-        create_event(&mut conn, &input).expect("serie");
+        let master = create_event(&mut conn, &input).expect("serie");
 
         let results =
             search(&conn, "serie", None, None, None, "America/Mexico_City").expect("maestra");
@@ -4215,6 +4300,39 @@ mod tests {
             "America/Mexico_City",
         )
         .expect("fuera del rango");
+        assert!(results.events.is_empty());
+
+        // Una excepción puede mover la instancia a otro calendario; el filtro
+        // debe aplicarse a la ocurrencia, no solo al maestro.
+        let work = create_calendar(&mut conn, "Trabajo", "#0ea5e9").expect("calendario");
+        let mut moved = input.clone();
+        moved.calendar_id = work.id.clone();
+        moved.start = "2026-12-15T09:00".into();
+        moved.end = "2026-12-15T10:00".into();
+        update_event_occurrence(&mut conn, &master.id, "2026-12-15T09:00:00", &moved)
+            .expect("mover instancia");
+
+        let results = search(
+            &conn,
+            "serie",
+            Some(&work.id),
+            Some("2026-12-15"),
+            Some("2026-12-15"),
+            "America/Mexico_City",
+        )
+        .expect("calendario de la excepción");
+        assert_eq!(results.events.len(), 1);
+        assert_eq!(results.events[0].calendar_id, work.id);
+
+        let results = search(
+            &conn,
+            "serie",
+            Some(&calendar.id),
+            Some("2026-12-15"),
+            Some("2026-12-15"),
+            "America/Mexico_City",
+        )
+        .expect("calendario del maestro");
         assert!(results.events.is_empty());
     }
 
