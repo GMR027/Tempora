@@ -367,7 +367,8 @@ fn find_by_uid(
     conn.query_row(
         &format!(
             "SELECT id FROM {table}
-             WHERE user_id = ?1 AND deleted_at IS NULL AND (uid = ?2 OR id = ?2)"
+             WHERE user_id = ?1 AND deleted_at IS NULL
+               AND (uid = ?2 OR (uid IS NULL AND id = ?2))"
         ),
         params![user_id, uid],
         |row| row.get(0),
@@ -694,7 +695,7 @@ pub fn export_ics(
                 o.occurrence_local, e.uid, e.id, e.timezone, e.all_day
          FROM event_overrides o
          JOIN events e ON e.id = o.event_id
-         WHERE o.calendar_id = ?1 AND o.user_id = ?2 AND o.deleted_at IS NULL
+         WHERE e.calendar_id = ?1 AND o.user_id = ?2 AND o.deleted_at IS NULL
            AND e.deleted_at IS NULL
          ORDER BY o.start_utc",
     )?;
@@ -991,7 +992,9 @@ mod tests {
         service::delete_event_occurrence(&mut conn, &event.id, "2026-12-21T10:00:00")
             .expect("exdate");
 
+        let work = service::create_calendar(&mut conn, "Trabajo", "#0ea5e9").expect("calendario");
         let mut moved = event_input(&calendar);
+        moved.calendar_id = work.id.clone();
         moved.start = "2026-12-28T12:00".into();
         moved.end = "2026-12-28T13:00".into();
         moved.title = "Movida".into();

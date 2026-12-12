@@ -59,6 +59,14 @@ pub fn ensure_daily_backup(
     conn: &Connection,
     directory: &Path,
 ) -> Result<Option<BackupInfo>, ServiceError> {
+    let users: i64 = conn.query_row(
+        "SELECT count(*) FROM users WHERE deleted_at IS NULL",
+        [],
+        |row| row.get(0),
+    )?;
+    if users == 0 {
+        return Ok(None);
+    }
     if let Some(latest) = newest_backup(directory)? {
         let modified = std::fs::metadata(&latest)
             .and_then(|metadata| metadata.modified())
@@ -272,11 +280,13 @@ mod tests {
     }
 
     #[test]
-    fn crea_backup_diario_solo_una_vez() {
+    fn crea_backup_diario_solo_con_datos_y_una_vez() {
         let mut conn = Connection::open_in_memory().expect("memoria");
         db::migrate(&mut conn).expect("migrar");
         let dir = temp_dir("diario").join("backups");
 
+        assert!(ensure_daily_backup(&conn, &dir).expect("vacío").is_none());
+        crate::service::complete_onboarding(&mut conn, "UTC", 1).expect("onboarding");
         assert!(ensure_daily_backup(&conn, &dir).expect("primero").is_some());
         assert!(ensure_daily_backup(&conn, &dir).expect("segundo").is_none());
 
