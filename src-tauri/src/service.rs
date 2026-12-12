@@ -1919,7 +1919,17 @@ pub fn delete_task(conn: &mut Connection, id: &str) -> Result<(), ServiceError> 
 // ---------------------------------------------------------------------------
 
 const MAX_SEARCH_RESULTS: usize = 50;
-const MAX_SEARCH_MATCHES: usize = 500;
+const MAX_SEARCH_MATCHES: usize = 10_000;
+
+struct EventSearchWindow<'a> {
+    user_id: &'a str,
+    calendar_filter: Option<&'a str>,
+    date_filter: Option<(NaiveDate, NaiveDate)>,
+    range_start: Option<DateTime<Utc>>,
+    range_end: Option<DateTime<Utc>>,
+    range_start_date: &'a str,
+    range_end_date: &'a str,
+}
 
 fn parse_search_date(value: Option<&str>) -> Result<Option<NaiveDate>, ServiceError> {
     let Some(raw) = value.map(str::trim).filter(|text| !text.is_empty()) else {
@@ -1939,7 +1949,6 @@ fn fts_query(raw: &str) -> Option<String> {
     let tokens: Vec<String> = raw
         .split(|character: char| !character.is_alphanumeric())
         .filter(|token| !token.is_empty())
-        .take(8)
         .map(|token| format!("\"{}\"*", token.to_lowercase()))
         .collect();
     if tokens.is_empty() {
@@ -1949,15 +1958,95 @@ fn fts_query(raw: &str) -> Option<String> {
     }
 }
 
-fn fts_ids(conn: &Connection, kind: &str, matcher: &str) -> Result<Vec<String>, ServiceError> {
+/// IDs de eventos que coinciden con FTS y ya cumplen los filtros que se
+/// pueden evaluar en SQL (calendario y fechas de eventos simples).
+fn fts_event_ids(
+    conn: &Connection,
+    matcher: &str,
+    window: &EventSearchWindow<'_>,
+) -> Result<Vec<String>, ServiceError> {
     let mut statement = conn.prepare(
-        "SELECT entity_id FROM search_index
-         WHERE search_index MATCH ?1 AND kind = ?2
-         ORDER BY rank LIMIT ?3",
+        "SELECT search_index.entity_id
+         FROM search_index
+         JOIN events e ON e.id = search_index.entity_id
+         WHERE search_index MATCH ?1 AND search_index.kind = 'event'
+           AND e.user_id = ?2 AND e.deleted_at IS NULL
+           AND (
+             ?3 IS NULL
+             OR e.calendar_id = ?3
+             OR (?4 = 1 AND EXISTS (
+                   SELECT 1 FROM event_overrides o
+                   WHERE o.event_id = e.id AND o.calendar_id = ?3
+                     AND o.deleted_at IS NULL
+                 ))
+           )
+           AND (
+             ?4 = 0
+             OR e.rrule IS NOT NULL
+             OR (e.all_day = 0 AND e.start_utc < ?6 AND e.end_utc > ?5)
+             OR (e.all_day = 1 AND e.start_local < ?8 AND e.end_local > ?7)
+           )
+         ORDER BY rank
+         LIMIT ?9",
     )?;
-    let rows = statement.query_map(params![matcher, kind, MAX_SEARCH_MATCHES as i64], |row| {
-        row.get::<_, String>(0)
-    })?;
+    let rows = statement.query_map(
+        params![
+            matcher,
+            window.user_id,
+            window.calendar_filter,
+            i64::from(window.date_filter.is_some()),
+            window.range_start.map(format_utc),
+            window.range_end.map(format_utc),
+            window.range_start_date,
+            window.range_end_date,
+            MAX_SEARCH_MATCHES as i64
+        ],
+        |row| row.get::<_, String>(0),
+    )?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+/// IDs de tareas que coinciden con FTS y ya cumplen calendario y vencimiento.
+fn fts_task_ids(
+    conn: &Connection,
+    matcher: &str,
+    user_id: &str,
+    calendar_filter: Option<&str>,
+    date_filter: Option<(NaiveDate, NaiveDate)>,
+) -> Result<Vec<String>, ServiceError> {
+    let (start_date, end_date) = match date_filter {
+        Some((start, end)) => (
+            Some(start.format("%Y-%m-%d").to_string()),
+            Some(end.format("%Y-%m-%d").to_string()),
+        ),
+        None => (None, None),
+    };
+    let mut statement = conn.prepare(
+        "SELECT search_index.entity_id
+         FROM search_index
+         JOIN tasks t ON t.id = search_index.entity_id
+         WHERE search_index MATCH ?1 AND search_index.kind = 'task'
+           AND t.user_id = ?2 AND t.deleted_at IS NULL
+           AND (?3 IS NULL OR t.calendar_id = ?3)
+           AND (
+             ?4 = 0
+             OR (t.due_local IS NOT NULL AND t.due_local >= ?5 AND t.due_local <= ?6)
+           )
+         ORDER BY rank
+         LIMIT ?7",
+    )?;
+    let rows = statement.query_map(
+        params![
+            matcher,
+            user_id,
+            calendar_filter,
+            i64::from(date_filter.is_some()),
+            start_date,
+            end_date,
+            MAX_SEARCH_MATCHES as i64
+        ],
+        |row| row.get::<_, String>(0),
+    )?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
@@ -2076,27 +2165,20 @@ pub fn search(
     // devuelve la primera ocurrencia que cae en el rango.
     let mut events: Vec<Event> = Vec::new();
     let mut masters: Vec<Event> = Vec::new();
+    let event_window = EventSearchWindow {
+        user_id: &user_id,
+        calendar_filter,
+        date_filter,
+        range_start,
+        range_end,
+        range_start_date: &range_start_date,
+        range_end_date: &range_end_date,
+    };
     if let Some(matcher) = &matcher {
-        for id in fts_ids(conn, "event", matcher)? {
-            let Some(event) = get_event(conn, &id)? else {
-                continue;
-            };
-            if let Some(filter) = calendar_filter
-                && event.calendar_id != filter
-            {
-                // Solo merece la pena expandir un maestro de otro calendario
-                // si alguna excepción se movió al calendario filtrado.
-                let has_override: i64 = conn.query_row(
-                    "SELECT count(*) FROM event_overrides
-                     WHERE event_id = ?1 AND calendar_id = ?2 AND deleted_at IS NULL",
-                    params![event.id, filter],
-                    |row| row.get(0),
-                )?;
-                if date_filter.is_none() || has_override == 0 {
-                    continue;
-                }
+        for id in fts_event_ids(conn, matcher, &event_window)? {
+            if let Some(event) = get_event(conn, &id)? {
+                masters.push(event);
             }
-            masters.push(event);
         }
     } else {
         // Si hay filtro de calendario y fechas, también hay que considerar
@@ -2145,7 +2227,7 @@ pub fn search(
         if master.recurring {
             let exdates = load_exdates(conn, &user_id, &master.id)?;
             let overrides = load_overrides(conn, &user_id, &master)?;
-            let mut occurrences = expand_recurring(
+            let occurrences = match expand_recurring(
                 &master,
                 range_start,
                 range_end,
@@ -2153,7 +2235,14 @@ pub fn search(
                 &range_end_date,
                 &exdates,
                 &overrides,
-            )?;
+            ) {
+                Ok(occurrences) => occurrences,
+                // Una serie enorme en un rango muy amplio no debe abortar el
+                // resto de la búsqueda; se omite esa serie.
+                Err(ServiceError::RecurrenceTooLarge) => continue,
+                Err(error) => return Err(error),
+            };
+            let mut occurrences = occurrences;
             occurrences.sort_by(|left, right| left.start.cmp(&right.start));
             if let Some(first) = occurrences
                 .into_iter()
@@ -2179,7 +2268,7 @@ pub fn search(
     // Tareas.
     let mut tasks: Vec<Task> = Vec::new();
     if let Some(matcher) = &matcher {
-        for id in fts_ids(conn, "task", matcher)? {
+        for id in fts_task_ids(conn, matcher, &user_id, calendar_filter, date_filter)? {
             let Some(task) = get_task(conn, &id)? else {
                 continue;
             };
@@ -4413,6 +4502,279 @@ mod tests {
         .expect("la excepción movida sí debe aparecer");
         assert_eq!(results.events.len(), 1);
         assert_eq!(results.events[0].calendar_id, work.id);
+    }
+
+    #[test]
+    fn busqueda_con_muchas_coincidencias_aplica_el_calendario_antes_del_limite() {
+        let mut conn = onboarded();
+        let personal = default_calendar(&conn);
+        let work = create_calendar(&mut conn, "Trabajo", "#0ea5e9").expect("calendario");
+        let user: String = conn
+            .query_row(
+                "SELECT id FROM users WHERE deleted_at IS NULL LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .expect("usuario");
+
+        {
+            let tx = conn.transaction().expect("transacción");
+            for index in 0..600 {
+                tx.execute(
+                    "INSERT INTO events
+                        (id, user_id, calendar_id, title, description, start_utc, end_utc,
+                         start_local, end_local, timezone, all_day, status, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, 'Comun', '', '2026-06-14T16:00:00Z',
+                             '2026-06-14T17:00:00Z', '2026-06-14T10:00:00',
+                             '2026-06-14T11:00:00', 'UTC', 0, 'confirmed',
+                             '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                    params![format!("comun-a-{index}"), user, personal.id],
+                )
+                .expect("evento A");
+                tx.execute(
+                    "INSERT INTO tasks
+                        (id, user_id, calendar_id, title, description, status, priority,
+                         due_local, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, 'Comun', '', 'pending', 0, '2026-06-14',
+                             '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                    params![format!("comun-t-a-{index}"), user, personal.id],
+                )
+                .expect("tarea A");
+            }
+            tx.execute(
+                "INSERT INTO events
+                    (id, user_id, calendar_id, title, description, start_utc, end_utc,
+                     start_local, end_local, timezone, all_day, status, created_at, updated_at)
+                 VALUES ('comun-b', ?1, ?2, 'Comun', '', '2026-12-14T16:00:00Z',
+                         '2026-12-14T17:00:00Z', '2026-12-14T10:00:00',
+                         '2026-12-14T11:00:00', 'UTC', 0, 'confirmed',
+                         '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                params![user, work.id],
+            )
+            .expect("evento B");
+            tx.execute(
+                "INSERT INTO tasks
+                    (id, user_id, calendar_id, title, description, status, priority,
+                     due_local, created_at, updated_at)
+                 VALUES ('comun-t-b', ?1, ?2, 'Comun', '', 'pending', 0, '2026-12-14',
+                         '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                params![user, work.id],
+            )
+            .expect("tarea B");
+            tx.commit().expect("commit");
+        }
+
+        let results = search(
+            &conn,
+            "comun",
+            Some(&work.id),
+            None,
+            None,
+            "America/Mexico_City",
+        )
+        .expect("búsqueda filtrada");
+        assert_eq!(results.events.len(), 1);
+        assert_eq!(results.events[0].id, "comun-b");
+        assert_eq!(results.tasks.len(), 1);
+        assert_eq!(results.tasks[0].id, "comun-t-b");
+    }
+
+    #[test]
+    fn busqueda_con_muchas_coincidencias_aplica_las_fechas_antes_del_limite() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let user: String = conn
+            .query_row(
+                "SELECT id FROM users WHERE deleted_at IS NULL LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .expect("usuario");
+
+        {
+            let tx = conn.transaction().expect("transacción");
+            for index in 0..600 {
+                tx.execute(
+                    "INSERT INTO events
+                        (id, user_id, calendar_id, title, description, start_utc, end_utc,
+                         start_local, end_local, timezone, all_day, status, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, 'Reunion', '', '2026-06-14T16:00:00Z',
+                             '2026-06-14T17:00:00Z', '2026-06-14T10:00:00',
+                             '2026-06-14T11:00:00', 'UTC', 0, 'confirmed',
+                             '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                    params![format!("fecha-a-{index}"), user, calendar.id],
+                )
+                .expect("evento A");
+                tx.execute(
+                    "INSERT INTO tasks
+                        (id, user_id, calendar_id, title, description, status, priority,
+                         due_local, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, 'Reunion', '', 'pending', 0, '2026-06-14',
+                             '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                    params![format!("fecha-t-a-{index}"), user, calendar.id],
+                )
+                .expect("tarea A");
+            }
+            tx.execute(
+                "INSERT INTO events
+                    (id, user_id, calendar_id, title, description, start_utc, end_utc,
+                     start_local, end_local, timezone, all_day, status, created_at, updated_at)
+                 VALUES ('fecha-b', ?1, ?2, 'Reunion', '', '2026-12-14T16:00:00Z',
+                         '2026-12-14T17:00:00Z', '2026-12-14T10:00:00',
+                         '2026-12-14T11:00:00', 'UTC', 0, 'confirmed',
+                         '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                params![user, calendar.id],
+            )
+            .expect("evento B");
+            tx.execute(
+                "INSERT INTO tasks
+                    (id, user_id, calendar_id, title, description, status, priority,
+                     due_local, created_at, updated_at)
+                 VALUES ('fecha-t-b', ?1, ?2, 'Reunion', '', 'pending', 0, '2026-12-14',
+                         '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                params![user, calendar.id],
+            )
+            .expect("tarea B");
+            tx.commit().expect("commit");
+        }
+
+        let results = search(
+            &conn,
+            "reunion",
+            None,
+            Some("2026-12-14"),
+            Some("2026-12-14"),
+            "America/Mexico_City",
+        )
+        .expect("búsqueda por fecha");
+        assert_eq!(results.events.len(), 1);
+        assert_eq!(results.events[0].id, "fecha-b");
+        assert_eq!(results.tasks.len(), 1);
+        assert_eq!(results.tasks[0].id, "fecha-t-b");
+    }
+
+    #[test]
+    fn busqueda_ignora_datos_de_otros_usuarios_antes_del_limite() {
+        let mut conn = onboarded();
+        let personal = default_calendar(&conn);
+        let user: String = conn
+            .query_row(
+                "SELECT id FROM users WHERE deleted_at IS NULL LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .expect("usuario local");
+
+        conn.execute(
+            "INSERT INTO users (id, display_name, created_at, updated_at)
+             VALUES ('u-ajeno', 'Ajeno', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .expect("usuario ajeno");
+        conn.execute(
+            "INSERT INTO calendars
+                (id, user_id, name, color, visible, is_default, sort_order, created_at, updated_at)
+             VALUES ('c-ajeno', 'u-ajeno', 'Ajeno', '#ef4444', 1, 1, 0,
+                     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .expect("calendario ajeno");
+
+        {
+            let tx = conn.transaction().expect("transacción");
+            for index in 0..600 {
+                tx.execute(
+                    "INSERT INTO events
+                        (id, user_id, calendar_id, title, description, start_utc, end_utc,
+                         start_local, end_local, timezone, all_day, status, created_at, updated_at)
+                     VALUES (?1, 'u-ajeno', 'c-ajeno', 'Ajeno comun', '',
+                             '2026-06-14T16:00:00Z', '2026-06-14T17:00:00Z',
+                             '2026-06-14T10:00:00', '2026-06-14T11:00:00', 'UTC', 0,
+                             'confirmed', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                    [format!("ajeno-e-{index}")],
+                )
+                .expect("evento ajeno");
+                tx.execute(
+                    "INSERT INTO tasks
+                        (id, user_id, calendar_id, title, description, status, priority,
+                         due_local, created_at, updated_at)
+                     VALUES (?1, 'u-ajeno', 'c-ajeno', 'Ajeno comun', '', 'pending', 0,
+                             '2026-06-14', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                    [format!("ajeno-t-{index}")],
+                )
+                .expect("tarea ajena");
+            }
+            tx.execute(
+                "INSERT INTO events
+                    (id, user_id, calendar_id, title, description, start_utc, end_utc,
+                     start_local, end_local, timezone, all_day, status, created_at, updated_at)
+                 VALUES ('local-e', ?1, ?2, 'Comun local', '', '2026-12-14T16:00:00Z',
+                         '2026-12-14T17:00:00Z', '2026-12-14T10:00:00',
+                         '2026-12-14T11:00:00', 'UTC', 0, 'confirmed',
+                         '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                params![user, personal.id],
+            )
+            .expect("evento local");
+            tx.execute(
+                "INSERT INTO tasks
+                    (id, user_id, calendar_id, title, description, status, priority,
+                     due_local, created_at, updated_at)
+                 VALUES ('local-t', ?1, ?2, 'Comun local', '', 'pending', 0, '2026-12-14',
+                         '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                params![user, personal.id],
+            )
+            .expect("tarea local");
+            tx.commit().expect("commit");
+        }
+
+        let results =
+            search(&conn, "comun", None, None, None, "America/Mexico_City").expect("búsqueda");
+        assert_eq!(results.events.len(), 1);
+        assert_eq!(results.events[0].id, "local-e");
+        assert_eq!(results.tasks.len(), 1);
+        assert_eq!(results.tasks[0].id, "local-t");
+    }
+
+    #[test]
+    fn una_serie_larga_en_un_rango_amplio_no_aborta_la_busqueda() {
+        let mut conn = onboarded();
+        let calendar = default_calendar(&conn);
+        let mut series = recurring_input(
+            &calendar.id,
+            "2000-01-01T09:00",
+            "2000-01-01T10:00",
+            "FREQ=DAILY",
+        );
+        series.title = "Reunión diaria".into();
+        create_event(&mut conn, &series).expect("serie");
+
+        let mut single = event_input(&calendar.id);
+        single.title = "Reunión puntual".into();
+        single.start = "2026-06-01T10:00".into();
+        single.end = "2026-06-01T11:00".into();
+        create_event(&mut conn, &single).expect("evento");
+
+        let results = search(
+            &conn,
+            "reunion",
+            None,
+            Some("2000-01-01"),
+            Some("2026-12-31"),
+            "America/Mexico_City",
+        )
+        .expect("la serie larga no debe abortar la búsqueda");
+        assert!(
+            results
+                .events
+                .iter()
+                .any(|event| event.title == "Reunión puntual")
+        );
+        assert!(
+            !results
+                .events
+                .iter()
+                .any(|event| event.title == "Reunión diaria")
+        );
     }
 
     #[test]

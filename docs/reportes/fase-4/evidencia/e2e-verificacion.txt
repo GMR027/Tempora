@@ -1,11 +1,11 @@
 
 Running 6 tests using 1 worker
 
-  ✓  1 e2e/calendario.spec.ts:340:1 › onboarding, evento y visibilidad con FullCalendar real (988ms)
-  ✓  2 e2e/calendario.spec.ts:364:1 › edita una sola ocurrencia de una serie (1.3s)
-  ✓  3 e2e/calendario.spec.ts:383:1 › crea una serie diaria y la muestra en el calendario (749ms)
-  ✓  4 e2e/calendario.spec.ts:397:1 › edita todas las ocurrencias de una serie (696ms)
-  ✓  5 e2e/calendario.spec.ts:417:1 › crea una tarea, la superpone y la completa (1.1s)
+  ✓  1 e2e/calendario.spec.ts:340:1 › onboarding, evento y visibilidad con FullCalendar real (1.3s)
+  ✓  2 e2e/calendario.spec.ts:364:1 › edita una sola ocurrencia de una serie (665ms)
+  ✓  3 e2e/calendario.spec.ts:383:1 › crea una serie diaria y la muestra en el calendario (600ms)
+  ✓  4 e2e/calendario.spec.ts:397:1 › edita todas las ocurrencias de una serie (848ms)
+  ✓  5 e2e/calendario.spec.ts:417:1 › crea una tarea, la superpone y la completa (1.5s)
   ✓  6 e2e/calendario.spec.ts:451:1 › la búsqueda ignora acentos y no devuelve resultados obsoletos (1.1s)
 
   6 passed (10.0s)

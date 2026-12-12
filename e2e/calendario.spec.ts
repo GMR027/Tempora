@@ -429,7 +429,7 @@ test("crea una tarea, la superpone y la completa", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Pagar renta", exact: true })).toBeVisible();
   await expect(page.getByText("☐ Pagar renta")).toBeVisible();
   await page.screenshot({
-    path: "docs/reportes/fase-4/evidencia/tareas-e2e.png",
+    path: "test-results/fase-4-tareas.png",
   });
 
   await page.getByRole("tab", { name: /semana/i }).click();
@@ -442,7 +442,7 @@ test("crea una tarea, la superpone y la completa", async ({ page }) => {
   await page.getByLabel("Buscar").fill("renta");
   await expect(page.getByRole("button", { name: /Pagar renta/ })).toBeVisible();
   await page.screenshot({
-    path: "docs/reportes/fase-4/evidencia/busqueda-e2e.png",
+    path: "test-results/fase-4-busqueda.png",
   });
   await page.getByRole("button", { name: /Pagar renta/ }).click();
   await expect(page.getByRole("dialog", { name: "Editar tarea" })).toBeVisible();

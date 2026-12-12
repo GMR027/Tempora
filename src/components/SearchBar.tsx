@@ -9,6 +9,7 @@ import {
   type Task_Serialize as Task,
 } from "../bindings";
 import { errorMessage } from "../lib/app";
+import { formatLocalDateTimeInZone } from "../lib/dates";
 
 type Props = {
   calendars: Calendar[];
@@ -23,6 +24,13 @@ const TASK_STATUS_LABELS: Record<string, string> = {
   completed: "Completada",
   cancelled: "Cancelada",
 };
+
+function eventStartLabel(event: Event, timezone: string): string {
+  if (event.allDay) {
+    return event.startLocal.slice(0, 10);
+  }
+  return formatLocalDateTimeInZone(new Date(event.start), timezone).replace("T", " ");
+}
 
 export default function SearchBar({
   calendars,
@@ -202,7 +210,7 @@ export default function SearchBar({
                           <span className="min-w-0 flex-1">
                             <span className="block truncate">{event.title}</span>
                             <span className="block text-[10px] text-neutral-500">
-                              {event.startLocal.replace("T", " ")}
+                              {eventStartLabel(event, timezone)}
                               {calendar ? ` · ${calendar.name}` : ""}
                               {event.recurring ? " · Serie" : ""}
                             </span>

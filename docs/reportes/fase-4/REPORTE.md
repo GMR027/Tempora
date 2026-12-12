@@ -7,7 +7,7 @@
 
 ## 1. Resumen
 
-F4 añade dos bloques que comparten el mismo núcleo local-first. Las tareas viven en SQLite con vencimiento opcional, prioridad de 0 a 3 y estados `pending`, `completed` y `cancelled`; se pueden crear, editar, completar, reabrir y borrar desde la barra lateral o desde el calendario. Las tareas pendientes con vencimiento se dibujan como franjas de todo el día en las vistas de mes, semana, día y agenda.
+F4 añade dos bloques que comparten el mismo núcleo local-first. Las tareas viven en SQLite con vencimiento opcional, prioridad de 0 a 3 y estados `pending`, `completed` y `cancelled`; se pueden crear, editar, completar, reabrir y borrar desde el panel lateral; las pendientes también abren su editor desde el calendario. Las tareas pendientes con vencimiento se dibujan como franjas de todo el día en las vistas de mes, semana, día y agenda.
 
 La búsqueda usa FTS5 con `unicode61 remove_diacritics 2`: «reunion» encuentra «Reunión» y «cafe» encuentra «Café». El índice se mantiene con disparadores sobre `events` y `tasks`, por lo que las altas, ediciones y bajas lógicas no dejan resultados obsoletos. Los resultados se agrupan en eventos y tareas y admiten filtros de calendario y de rango de fechas.
 
@@ -21,8 +21,8 @@ La búsqueda usa FTS5 con `unicode61 remove_diacritics 2`: «reunion» encuentra
 | UI tareas | Panel lateral, editor modal, completar/reabrir y borrar con confirmación | Hecho |
 | Superposición | Tareas pendientes con vencimiento como eventos de todo el día | Hecho |
 | UI búsqueda | Buscador con debounce, filtros y resultados agrupados | Hecho |
-| Pruebas | 89 Rust, 55 web y 6 E2E Playwright | Hecho |
-| Rendimiento | Búsqueda con 10 000 entidades en 1,54 ms (release) | Hecho |
+| Pruebas | 93 Rust, 56 web y 6 E2E Playwright | Hecho |
+| Rendimiento | Búsqueda con 10 000 entidades en 1,61 ms (release) | Hecho |
 | Builds | Linux, Flatpak y APK actualizados | Hecho |
 
 ## 3. Modelo y reglas
@@ -37,29 +37,29 @@ La búsqueda usa FTS5 con `unicode61 remove_diacritics 2`: «reunion» encuentra
 - La consulta del usuario se convierte en tokens alfanuméricos con búsqueda por prefijo; la sintaxis de FTS5 nunca se ejecuta.
 - Sin texto, se puede buscar solo con filtros de calendario o fechas. El rango de fechas exige «desde» y «hasta».
 - En eventos con rango se devuelve la primera ocurrencia que cae dentro; en series sin rango se devuelve el maestro.
-- Límite de 50 resultados por grupo; se consideran hasta 500 coincidencias FTS por tipo.
+- Límite de 50 resultados por grupo. La consulta FTS se une a `events`/`tasks` y aplica usuario, calendario y fechas antes de limitar a 10 000 coincidencias; así el filtro no se pierde por el orden de relevancia.
 - Decisiones de diseño en [`docs/adr/0008-busqueda-fts5.md`](../../adr/0008-busqueda-fts5.md).
 
 ## 4. Interfaz
 
-- **Panel de tareas:** contador de pendientes, creación, edición, casilla para completar/reabrir, filtro «Mostrar terminadas», vencimiento atrasado en rojo y prioridad.
+- **Panel de tareas:** contador de pendientes, creación, edición, casilla para completar/reabrir, filtro «Mostrar terminadas», vencimiento atrasado en rojo y prioridad. Solo muestra tareas de calendarios visibles, igual que el lienzo.
 - **Editor de tarea:** título, calendario, vencimiento, prioridad, estado y descripción; borrado con confirmación.
 - **Calendario:** las tareas pendientes con vencimiento se superponen como franjas de todo el día con borde discontinuo; no se arrastran ni redimensionan.
 - **Buscador:** campo en la cabecera, atajo `Ctrl+K`, debounce de 200 ms, filtros de calendario, desde y hasta, y resultados agrupados en Eventos y Tareas. Al pulsar un resultado se abre el editor correspondiente.
-- **Invalidación:** cualquier cambio en eventos o tareas invalida las consultas de calendario, tareas y búsqueda.
+- **Invalidación:** los cambios de eventos invalidan eventos y búsqueda; los de tareas invalidan tareas y búsqueda. Los calendarios se invalidan por separado.
 
 ## 5. Pruebas
 
 | Suite | Resultado |
 |---|---|
-| `cargo test` | 89/89 |
-| `vitest run --coverage` | 55/55 |
+| `cargo test` | 93/93 |
+| `vitest run --coverage` | 56/56 |
 | Playwright E2E | 6/6 |
-| Cobertura Rust (total) | 95,58 % líneas |
-| Cobertura Rust (servicio) | 95,90 % líneas |
+| Cobertura Rust (total) | 95,82 % líneas |
+| Cobertura Rust (servicio) | 96,18 % líneas |
 | Cobertura Rust (comandos) | 94,94 % líneas |
 | Cobertura Rust (DB) | 99,50 % líneas |
-| Cobertura web | 88,18 % líneas, 81,54 % ramas |
+| Cobertura web | 88,07 % líneas, 81,48 % ramas |
 | `tsc`, ESLint, Prettier, Clippy, fmt | Limpios |
 
 Casos cubiertos:
@@ -77,7 +77,7 @@ Casos cubiertos:
 
 | Medición | Resultado |
 |---|---|
-| Búsqueda «indice 4999» con 10 000 entidades (release) | **1,54 ms** |
+| Búsqueda «indice 4999» con 10 000 entidades (release) | **1,61 ms** |
 | Límite de la puerta | 200 ms |
 
 La prueba inserta 5 000 eventos y 5 000 tareas, busca un término que coincide con una de cada grupo y mide solo la consulta.
@@ -108,7 +108,21 @@ La prueba inserta 5 000 eventos y 5 000 tareas, busca un término que coincide c
 
 ## 9. Revisión técnica independiente
 
-Pendiente de completar.
+Sin P0. El revisor encontró un P1 y dos P2; todos se corrigieron:
+
+| ID | Hallazgo | Resolución |
+|---|---|---|
+| P1 | El límite de coincidencias FTS se aplicaba antes de los filtros; con >500 coincidencias en otro calendario o fecha se devolvía un falso vacío | La consulta FTS se une a `events`/`tasks` y aplica usuario, calendario y fechas antes del `LIMIT` (10 000). Tests con 600 coincidencias + 1 válida por calendario, por fecha y con usuario ajeno. |
+| P2 | Una serie larga en un rango amplio devolvía `RecurrenceTooLarge` y abortaba toda la búsqueda | La serie que supera el límite se omite y el resto de resultados se devuelve; test de serie diaria 2000–2026 con otro evento. |
+| P2 latente | Coincidencias de otros usuarios consumían el límite antes de descartarse | El join con `events`/`tasks` filtra `user_id` antes del límite; test con 600 eventos y tareas ajenos. |
+| P3 | El resultado mostraba la hora en la zona del evento, no en la del usuario | `SearchBar` formatea `event.start` en la zona de visualización; todo el día conserva su fecha. |
+| P3 | `fts_query` descartaba palabras después de la octava | Se usan todos los tokens alfanuméricos. |
+| P3 | El panel mostraba tareas de calendarios ocultos | El panel recibe solo tareas de calendarios visibles. |
+| P3 | Evidencia manual incompleta y capturas E2E sobrescritas | La verificación incluye las tres tareas y la consulta; Playwright escribe en `test-results/` y la evidencia final se copia de forma deliberada. |
+| P3 | Etiqueta ambigua en la casilla de una tarea cancelada | Etiqueta específica «Tarea cancelada: …». |
+| P3 | Afirmaciones imprecisas del reporte | Se corrigieron invalidación, reapertura desde el panel y semántica del límite. |
+
+La limitación de excepciones no indexadas por título propio sigue documentada; la navegación avanzada por teclado en resultados y el retorno de foco en modales se dejan para F9.
 
 ## 10. Bugs conocidos y limitaciones
 
@@ -117,8 +131,10 @@ Pendiente de completar.
 3. **Rango de fechas completo:** la búsqueda por fechas exige «desde» y «hasta»; con un solo extremo no se aplica el filtro.
 4. **Sin búsqueda avanzada:** no hay operadores, comodines manuales ni filtros por estado o prioridad en F4.
 5. **Tareas sin hora:** el vencimiento es una fecha local; no hay recordatorio ni hora límite.
-6. **Límite de resultados:** 50 por grupo; suficiente para la UI, ampliable por API.
-7. **Captura nativa con datos de demostración:** usa una copia de la base local con tareas sembradas, no la base personal.
+6. **Límite de resultados:** 50 por grupo y hasta 10 000 coincidencias FTS por tipo; suficiente para la UI, ampliable por API.
+7. **Series enormes en rangos amplios:** si una serie supera el límite de 5 000 ocurrencias, se omite de los resultados de búsqueda sin abortar el resto.
+8. **Navegación avanzada:** flechas dentro de resultados y retorno/trampa de foco en modales quedan para F9.
+9. **Captura nativa con datos de demostración:** usa una copia de la base local con tareas sembradas, no la base personal.
 
 ## 11. Checklist de aceptación
 

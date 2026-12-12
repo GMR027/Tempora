@@ -529,6 +529,22 @@ describe("App F1", () => {
     expect(screen.getByText("Atrasada · 2020-01-01")).toBeVisible();
   });
 
+  it("oculta las tareas de calendarios no visibles", async () => {
+    api.bootstrap.mockResolvedValue({
+      ...ready,
+      calendars: [personal, { ...work, visible: false }],
+    });
+    api.listTasks.mockResolvedValue([{ ...task, calendarId: "c-work" }]);
+
+    renderApp();
+
+    await waitFor(() => {
+      expect(api.listTasks).toHaveBeenCalled();
+    });
+    expect(screen.queryByRole("button", { name: "Pagar renta" })).not.toBeInTheDocument();
+    expect(screen.queryByText("☐ Pagar renta")).not.toBeInTheDocument();
+  });
+
   it("completa una tarea desde el panel", async () => {
     api.listTasks.mockResolvedValue([task]);
     const user = userEvent.setup();

@@ -99,7 +99,9 @@ export default function TaskPanel({
                   aria-label={
                     task.status === "completed"
                       ? `Reabrir ${task.title}`
-                      : `Completar ${task.title}`
+                      : task.status === "cancelled"
+                        ? `Tarea cancelada: ${task.title}`
+                        : `Completar ${task.title}`
                   }
                   checked={task.status === "completed"}
                   className="mt-1"

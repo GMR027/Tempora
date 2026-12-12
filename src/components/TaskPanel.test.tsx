@@ -87,7 +87,9 @@ describe("TaskPanel", () => {
 
     expect(screen.getByRole("button", { name: "Tarea hecha" })).toBeVisible();
     expect(screen.getByRole("checkbox", { name: "Reabrir Tarea hecha" })).toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "Completar Tarea cancelada" })).toBeDisabled();
+    expect(
+      screen.getByRole("checkbox", { name: "Tarea cancelada: Tarea cancelada" }),
+    ).toBeDisabled();
     expect(screen.getByText("Cancelada")).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "Pagar renta" }));

@@ -592,7 +592,9 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
             onEdit={openTaskEditor}
             onRetry={() => tasksQuery.refetch()}
             onToggle={handleTaskToggle}
-            tasks={tasksQuery.data ?? []}
+            tasks={(tasksQuery.data ?? []).filter(
+              (task) => calendarsById.get(task.calendarId)?.visible,
+            )}
             timezone={bootstrap.settings.timezone}
           />
 

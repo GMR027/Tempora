@@ -1,5 +1,5 @@
 == Verificación manual F4 ==
-fecha: 2026-12-12T06:24:01-07:00
+fecha: 2026-12-12T06:50:35-07:00
 
 == esquema ==
 5
@@ -13,11 +13,14 @@ Pagar renta               completed  2         2026-12-05
 Preparar informe mensual  pending    3         2026-12-15
 Comprar café              pending    1         2026-12-20
 
-== índice FTS ==
+== índice FTS (todas las tareas) ==
 kind  title                   
 ----  ------------------------
 task  Comprar café            
+task  Pagar renta             
 task  Preparar informe mensual
+
+consulta usada: SELECT kind,title FROM search_index WHERE kind='task' ORDER BY title;
 
 == captura nativa ==
 -rw-r--r--. 1 edgar edgar 298K dic 12 06:20 docs/reportes/fase-4/evidencia/nativo-linux.png
