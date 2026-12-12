@@ -62,10 +62,12 @@ function installTauriMock() {
     theme: "dark",
     language: "es",
     defaultCalendarId: null as string | null,
+    runInBackground: false,
     calendars: [] as Calendar[],
     backups: [] as Array<{ name: string; createdAt: string; sizeBytes: number }>,
     events: [] as EventRow[],
     tasks: [] as TaskRow[],
+    reminders: {} as Record<string, number[]>,
     sequence: 1,
   };
 
@@ -79,6 +81,7 @@ function installTauriMock() {
       theme: state.theme,
       language: state.language,
       defaultCalendarId: state.defaultCalendarId,
+      runInBackground: state.runInBackground,
     },
   });
 
@@ -104,7 +107,7 @@ function installTauriMock() {
             name: "Tempora",
             version: "0.1.0",
             dbReady: true,
-            schemaVersion: 6,
+            schemaVersion: 7,
           };
         case "complete_onboarding":
           state.onboarded = true;
@@ -160,7 +163,12 @@ function installTauriMock() {
           state.defaultCalendarId = args.defaultCalendarId
             ? String(args.defaultCalendarId)
             : state.defaultCalendarId;
+          state.runInBackground = Boolean(args.runInBackground ?? state.runInBackground);
           return bootstrap().settings;
+        case "autostart_enabled":
+          return false;
+        case "set_autostart":
+          return Boolean(args.enabled);
         case "list_backups":
           return state.backups;
         case "create_backup": {
@@ -172,6 +180,25 @@ function installTauriMock() {
           state.backups.push(backup);
           return backup;
         }
+        case "list_event_reminders":
+          return (state.reminders[String(args.eventId)] ?? []).map((value, index) => ({
+            id: `rem-${index}`,
+            eventId: String(args.eventId),
+            minutesBefore: value,
+          }));
+        case "set_event_reminders": {
+          const eventId = String(args.eventId);
+          const minutes = args.minutes as number[];
+          state.reminders[eventId] = minutes;
+          return minutes.map((value, index) => ({
+            id: `rem-${index}`,
+            eventId,
+            minutesBefore: value,
+          }));
+        }
+        case "snooze_alarm":
+        case "dismiss_alarm":
+          return null;
         case "list_events":
           return state.events.filter((event) => {
             if (event.allDay) {
@@ -409,6 +436,22 @@ test("edita una sola ocurrencia de una serie", async ({ page }) => {
 
   await expect(page.getByText("Excepción única")).toBeVisible();
   expect(await page.getByText("Serie única").count()).toBeGreaterThan(0);
+});
+
+test("guarda recordatorios y los recupera al editar", async ({ page }) => {
+  await page.addInitScript(installTauriMock);
+  await page.goto("/");
+
+  await page.getByRole("button", { name: "Empezar" }).click();
+  await page.getByRole("button", { name: "Nuevo evento" }).click();
+  await page.getByLabel("Título").fill("Con recordatorio");
+  await page.getByRole("checkbox", { name: "10 minutos antes" }).check();
+  await page.getByRole("button", { name: "Guardar evento" }).click();
+
+  await page.getByText("Con recordatorio").first().click();
+  await expect(page.getByRole("dialog", { name: "Editar evento" })).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "10 minutos antes" })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "1 hora antes" })).not.toBeChecked();
 });
 
 test("crea una serie diaria y la muestra en el calendario", async ({ page }) => {

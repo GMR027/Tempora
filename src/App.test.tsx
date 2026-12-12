@@ -25,6 +25,10 @@ const api = vi.hoisted(() => ({
   updateEventOccurrence: vi.fn(),
   deleteEventOccurrence: vi.fn(),
   deleteEvent: vi.fn(),
+  listEventReminders: vi.fn(),
+  setEventReminders: vi.fn(),
+  snoozeAlarm: vi.fn(),
+  dismissAlarm: vi.fn(),
   listTasks: vi.fn(),
   createTask: vi.fn(),
   updateTask: vi.fn(),
@@ -36,6 +40,8 @@ const api = vi.hoisted(() => ({
   restoreBackup: vi.fn(),
   importIcsFile: vi.fn(),
   exportIcsFile: vi.fn(),
+  autostartEnabled: vi.fn(),
+  setAutostart: vi.fn(),
 }));
 
 vi.mock("./bindings", () => ({ commands: api }));
@@ -104,6 +110,7 @@ const ready: Bootstrap = {
     theme: "dark",
     language: "es",
     defaultCalendarId: "c-personal",
+    runInBackground: false,
   },
 };
 
@@ -117,6 +124,7 @@ const onboarding: Bootstrap = {
     theme: "dark",
     language: "es",
     defaultCalendarId: null,
+    runInBackground: false,
   },
 };
 
@@ -223,6 +231,10 @@ describe("App F1", () => {
       Promise.resolve({ ...meeting, id, title: input.title }),
     );
     api.deleteEvent.mockResolvedValue(null);
+    api.listEventReminders.mockResolvedValue([]);
+    api.setEventReminders.mockResolvedValue([]);
+    api.snoozeAlarm.mockResolvedValue(null);
+    api.dismissAlarm.mockResolvedValue(null);
     api.updateEventOccurrence.mockResolvedValue(series);
     api.deleteEventOccurrence.mockResolvedValue(null);
     api.listTasks.mockResolvedValue([]);
@@ -300,7 +312,15 @@ describe("App F1", () => {
     await user.click(screen.getByRole("button", { name: "Empezar" }));
 
     await waitFor(() => {
-      expect(api.updateSettings).toHaveBeenCalledWith("UTC", 1, "24h", "dark", "en", "c-personal");
+      expect(api.updateSettings).toHaveBeenCalledWith(
+        "UTC",
+        1,
+        "24h",
+        "dark",
+        "en",
+        "c-personal",
+        false,
+      );
     });
   });
 
@@ -724,6 +744,7 @@ describe("App F1", () => {
         "dark",
         "en",
         "c-personal",
+        false,
       );
     });
   });

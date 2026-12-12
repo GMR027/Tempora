@@ -85,6 +85,7 @@ describe("EventEditor", () => {
           rrule: null,
         },
         "all",
+        [],
       );
     });
     expect(onClose).toHaveBeenCalled();
@@ -105,6 +106,7 @@ describe("EventEditor", () => {
       expect(onSave).toHaveBeenCalledWith(
         expect.objectContaining({ allDay: true, start: "2026-12-14", end: "2026-12-15" }),
         "all",
+        [],
       );
     });
   });
@@ -118,7 +120,28 @@ describe("EventEditor", () => {
     await user.click(screen.getByRole("button", { name: "Guardar evento" }));
 
     await waitFor(() => {
-      expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ rrule: "FREQ=WEEKLY" }), "all");
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({ rrule: "FREQ=WEEKLY" }),
+        "all",
+        [],
+      );
+    });
+  });
+
+  it("envía los recordatorios seleccionados", async () => {
+    const { onSave } = renderCreate();
+    const user = userEvent.setup();
+
+    await user.type(screen.getByLabelText("Título"), "Con aviso");
+    await user.click(screen.getByRole("checkbox", { name: "30 minutos antes" }));
+    await user.click(screen.getByRole("button", { name: "Guardar evento" }));
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Con aviso" }),
+        "all",
+        [30],
+      );
     });
   });
 
@@ -134,6 +157,7 @@ describe("EventEditor", () => {
       expect(onSave).toHaveBeenCalledWith(
         expect.objectContaining({ description: "Línea 1\nLínea 2" }),
         "all",
+        [],
       );
     });
   });
@@ -159,6 +183,7 @@ describe("EventEditor", () => {
           end: "2026-12-14T10:00",
         }),
         "all",
+        [],
       );
     });
   });

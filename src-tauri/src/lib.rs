@@ -9,9 +9,11 @@ mod service;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::time::Duration;
 
+use chrono::Utc;
 use rusqlite::Connection;
-use tauri::Manager;
+use tauri::{AppHandle, Emitter, Manager};
 
 /// Estado compartido entre comandos. La conexión se conserva para que los
 /// pragmas (`foreign_keys`, `busy_timeout`, WAL) sigan activos.
@@ -37,6 +39,13 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::update_event_occurrence,
         commands::delete_event_occurrence,
         commands::delete_event,
+        commands::autostart_enabled,
+        commands::set_autostart,
+        commands::get_event_occurrence,
+        commands::list_event_reminders,
+        commands::set_event_reminders,
+        commands::snooze_alarm,
+        commands::dismiss_alarm,
         commands::list_backups,
         commands::create_backup,
         commands::restore_backup,
@@ -53,10 +62,108 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     ])
 }
 
+fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn scheduler_loop(app: AppHandle) {
+    loop {
+        {
+            let state = app.state::<AppState>();
+            let mut guard = match state.db.lock() {
+                Ok(guard) => guard,
+                Err(_) => {
+                    std::thread::sleep(Duration::from_secs(10));
+                    continue;
+                }
+            };
+            if let Some(conn) = guard.as_mut() {
+                let now = Utc::now();
+                if let Err(error) = crate::service::sync_alarm_jobs(conn, now) {
+                    eprintln!("[tempora] no se pudieron sincronizar alarmas: {error}");
+                }
+                match crate::service::take_due_alarms(conn, now) {
+                    Ok(alarms) => {
+                        drop(guard);
+                        for alarm in alarms {
+                            notify_alarm(app.clone(), alarm);
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("[tempora] no se pudieron leer alarmas: {error}");
+                    }
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_secs(10));
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn notify_alarm(app: AppHandle, alarm: crate::models::AlarmNotification) {
+    std::thread::spawn(move || {
+        let body = format!("{} · {}", alarm.title, alarm.start_local.replace('T', " "));
+        let notification = notify_rust::Notification::new()
+            .appname("Tempora")
+            .summary("Tempora")
+            .body(&body)
+            .action("default", "Abrir")
+            .action("snooze", "Posponer 10 min")
+            .show();
+        match notification {
+            Ok(handle) => {
+                eprintln!(
+                    "[tempora] notificación id={} evento={}",
+                    handle.id(),
+                    alarm.event_id
+                );
+                handle.wait_for_action(|action| {
+                    if action == "snooze" {
+                        if let Ok(mut guard) = app.state::<AppState>().db.lock()
+                            && let Some(conn) = guard.as_mut()
+                        {
+                            let _ = crate::service::snooze_alarm(conn, &alarm.id, 10);
+                        }
+                    } else if action == "default" {
+                        show_main_window(&app);
+                        let _ = app.emit("open-event", &alarm);
+                    }
+                });
+            }
+            Err(error) => {
+                eprintln!("[tempora] no se pudo mostrar la notificación: {error}");
+                if let Ok(mut guard) = app.state::<AppState>().db.lock()
+                    && let Some(conn) = guard.as_mut()
+                {
+                    let _ = crate::service::retry_alarm_at(conn, &alarm.id, 5, Utc::now());
+                }
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "linux"))]
+fn notify_alarm(_app: AppHandle, alarm: crate::models::AlarmNotification) {
+    eprintln!(
+        "[tempora] recordatorio (sin notificador en esta plataforma): {}",
+        alarm.title
+    );
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
+    let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        show_main_window(app);
+    }));
+
+    builder
         .setup(|app| {
             let (db, startup_error, db_path) = match app.path().app_data_dir() {
                 Ok(dir) => {
@@ -91,7 +198,37 @@ pub fn run() {
                 startup_error,
                 db_path,
             });
+
+            if std::env::args().any(|arg| arg == "--hidden")
+                && let Some(window) = app.get_webview_window("main")
+            {
+                let _ = window.hide();
+            }
+            #[cfg(target_os = "linux")]
+            {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || scheduler_loop(handle));
+            }
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let background = window
+                    .state::<AppState>()
+                    .db
+                    .lock()
+                    .ok()
+                    .and_then(|guard| {
+                        guard
+                            .as_ref()
+                            .and_then(|conn| service::run_in_background(conn).ok())
+                    })
+                    .unwrap_or(false);
+                if background {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .invoke_handler(specta_builder().invoke_handler())
         .run(tauri::generate_context!())

@@ -54,6 +54,7 @@ export default function SettingsPanel({ bootstrap, onClose }: Props) {
   const [defaultCalendarId, setDefaultCalendarId] = useState(
     bootstrap.settings.defaultCalendarId ?? bootstrap.calendars[0]?.id ?? "",
   );
+  const [runInBackground, setRunInBackground] = useState(bootstrap.settings.runInBackground);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [restoring, setRestoring] = useState<string | null>(null);
@@ -67,6 +68,18 @@ export default function SettingsPanel({ bootstrap, onClose }: Props) {
     queryKey: ["backups"],
     queryFn: () => commands.listBackups(),
   });
+  const autostartQuery = useQuery({
+    queryKey: ["autostart"],
+    queryFn: () => commands.autostartEnabled(),
+  });
+  const autostart = useMutation({
+    mutationFn: (enabled: boolean) => commands.setAutostart(enabled),
+    onSuccess: async () => {
+      setError(null);
+      await autostartQuery.refetch();
+    },
+    onError: (cause) => setError(errorMessage(cause)),
+  });
 
   const updateSettings = useMutation({
     mutationFn: (settings: Settings) =>
@@ -77,6 +90,7 @@ export default function SettingsPanel({ bootstrap, onClose }: Props) {
         settings.theme,
         settings.language,
         settings.defaultCalendarId ?? null,
+        settings.runInBackground,
       ),
     onSuccess: async () => {
       setError(null);
@@ -216,6 +230,7 @@ export default function SettingsPanel({ bootstrap, onClose }: Props) {
       theme,
       language,
       defaultCalendarId: defaultCalendarId || null,
+      runInBackground,
     });
   }
 
@@ -330,6 +345,23 @@ export default function SettingsPanel({ bootstrap, onClose }: Props) {
                 </option>
               ))}
             </select>
+          </label>
+          <label className="flex items-center gap-2 text-sm sm:col-span-2">
+            <input
+              checked={runInBackground}
+              onChange={(event) => setRunInBackground(event.target.checked)}
+              type="checkbox"
+            />
+            {t("Cerrar la ventana y seguir en segundo plano")}
+          </label>
+          <label className="flex items-center gap-2 text-sm sm:col-span-2">
+            <input
+              checked={autostartQuery.data ?? false}
+              disabled={autostart.isPending || autostartQuery.isPending}
+              onChange={(event) => autostart.mutate(event.target.checked)}
+              type="checkbox"
+            />
+            {t("Iniciar Tempora con el sistema")}
           </label>
           <div className="flex items-end gap-2 sm:col-span-2">
             <button

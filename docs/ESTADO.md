@@ -17,7 +17,7 @@
 | F3 | Recurrencia y zonas horarias | Aprobada | 2026-12-12 | [REPORTE.md](reportes/fase-3/REPORTE.md) | Tag `fase-3-aprobada` |
 | F4 | Tareas y búsqueda | Aprobada | 2026-12-12 | [REPORTE.md](reportes/fase-4/REPORTE.md) | Tag `fase-4-aprobada`; 99 Rust, 57 web, 6 E2E |
 | F5 | Portabilidad de datos + checkpoint Android | Aprobada | 2026-12-12 | [REPORTE.md](reportes/fase-5/REPORTE.md) | Tag `fase-5-aprobada`; Hito A con ICS Android runtime en F10 |
-| F6 | Recordatorios Linux | En curso | 2026-12-12 | — | — |
+| F6 | Recordatorios Linux | En revisión | 2026-12-12 | [REPORTE.md](reportes/fase-6/REPORTE.md) | 131 Rust, 72 web, 8 E2E; notificación nativa y Flatpak; autostart nativo |
 | F7 | Recordatorios Android | Pendiente | — | — | Requiere teléfono físico |
 | F8 | Widget Android | Pendiente | — | — | Requiere teléfono físico |
 | F9 | Diseño visual y accesibilidad | Pendiente | — | — | — |
@@ -63,3 +63,4 @@
 - **2026-12-12** — F5 construida y en revisión: ICS con UID, backups, ajustes, i18n, responsive y smoke Android. 123 Rust, 70 web, 7 E2E.
 - **2026-12-12** — F5 **aprobada** por el usuario. Hito A aprobado con la salvedad de probar ICS runtime en Android durante F10. Rama fusionada en `main`, tag `fase-5-aprobada`. Siguiente fase pendiente: F6 · Recordatorios Linux.
 - **2026-12-12** — F6 iniciada: recordatorios múltiples, alarm_jobs, scheduler, notificaciones, snooze, modo oculto, autostart e instancia única.
+- **2026-12-12** — F6 construida y en revisión: recordatorios múltiples, `alarm_jobs`, scheduler 10 s, notificaciones con abrir/posponer, modo oculto, autostart, instancia única y Flatpak. 131 Rust, 72 web, 8 E2E.

@@ -10,7 +10,7 @@ use crate::backup::{self, BackupInfo};
 use crate::db;
 use crate::ical::{self, ImportReport};
 use crate::models::{
-    Bootstrap, Calendar, Event, EventInput, SearchResults, Settings, Task, TaskInput,
+    Bootstrap, Calendar, Event, EventInput, Reminder, SearchResults, Settings, Task, TaskInput,
 };
 use crate::service::{self, ServiceError};
 
@@ -67,6 +67,7 @@ impl From<ServiceError> for ApiError {
             | ServiceError::InvalidTimeFormat
             | ServiceError::InvalidTheme
             | ServiceError::InvalidLanguage
+            | ServiceError::InvalidReminder
             | ServiceError::InvalidIcs(_)
             | ServiceError::IcsTooLarge
             | ServiceError::InvalidBackupName => "invalid_input",
@@ -76,7 +77,8 @@ impl From<ServiceError> for ApiError {
             ServiceError::NotOnboarded => "not_onboarded",
             ServiceError::CalendarNotFound
             | ServiceError::EventNotFound
-            | ServiceError::TaskNotFound => "not_found",
+            | ServiceError::TaskNotFound
+            | ServiceError::AlarmNotFound => "not_found",
             ServiceError::LastCalendar
             | ServiceError::CalendarHasEvents
             | ServiceError::TooManyCalendars
@@ -204,6 +206,7 @@ pub fn update_settings(
     theme: String,
     language: String,
     default_calendar_id: Option<String>,
+    run_in_background: bool,
 ) -> Result<Settings, ApiError> {
     with_db(state, |conn| {
         service::update_settings(
@@ -214,6 +217,7 @@ pub fn update_settings(
             &theme,
             &language,
             default_calendar_id.as_deref(),
+            run_in_background,
         )
     })
 }
@@ -278,6 +282,112 @@ fn backups_directory(state: &AppState) -> Result<std::path::PathBuf, ApiError> {
         .as_ref()
         .map(|path| backup::backup_dir(path))
         .ok_or_else(|| ApiError::internal("La ruta de la base de datos no está disponible."))
+}
+
+#[cfg(target_os = "linux")]
+fn autostart_path() -> Result<std::path::PathBuf, ApiError> {
+    if std::env::var_os("FLATPAK_ID").is_some() {
+        return Err(ApiError {
+            code: "unsupported".into(),
+            message: "El inicio automático no está disponible dentro de Flatpak.".into(),
+        });
+    }
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".config"))
+        })
+        .ok_or_else(|| ApiError::internal("No se pudo resolver la configuración del usuario."))?;
+    Ok(config
+        .join("autostart")
+        .join("io.github.gmr027.tempora.desktop"))
+}
+
+#[tauri::command]
+pub fn autostart_enabled() -> Result<bool, ApiError> {
+    #[cfg(target_os = "linux")]
+    {
+        return Ok(autostart_path()?.is_file());
+    }
+    #[allow(unreachable_code)]
+    Ok(false)
+}
+
+#[tauri::command]
+pub fn set_autostart(enabled: bool) -> Result<bool, ApiError> {
+    #[cfg(target_os = "linux")]
+    {
+        let path = autostart_path()?;
+        if !enabled {
+            if path.is_file() {
+                std::fs::remove_file(&path).map_err(|_| {
+                    ApiError::internal("No se pudo desactivar el inicio automático.")
+                })?;
+            }
+            return Ok(false);
+        }
+        let executable = std::env::current_exe()
+            .map_err(|_| ApiError::internal("No se pudo resolver el ejecutable de Tempora."))?;
+        let executable = executable.to_string_lossy();
+        let exec = if executable.contains(' ') {
+            format!("\"{executable}\" --hidden")
+        } else {
+            format!("{executable} --hidden")
+        };
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|_| ApiError::internal("No se pudo crear el directorio de autostart."))?;
+        }
+        let desktop = format!(
+            "[Desktop Entry]\nType=Application\nName=Tempora\nComment=Calendario local\nExec={exec}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+        );
+        std::fs::write(&path, desktop)
+            .map_err(|_| ApiError::internal("No se pudo activar el inicio automático."))?;
+        return Ok(true);
+    }
+    #[allow(unreachable_code)]
+    Ok(false)
+}
+
+#[tauri::command]
+pub fn get_event_occurrence(
+    state: State<'_, AppState>,
+    event_id: String,
+    occurrence_local: String,
+    timezone: String,
+) -> Result<Event, ApiError> {
+    with_db(state, |conn| {
+        service::get_event_occurrence(conn, &event_id, &occurrence_local, &timezone)
+    })
+}
+
+#[tauri::command]
+pub fn list_event_reminders(
+    state: State<'_, AppState>,
+    event_id: String,
+) -> Result<Vec<Reminder>, ApiError> {
+    with_db(state, |conn| service::list_event_reminders(conn, &event_id))
+}
+
+#[tauri::command]
+pub fn set_event_reminders(
+    state: State<'_, AppState>,
+    event_id: String,
+    minutes: Vec<i32>,
+) -> Result<Vec<Reminder>, ApiError> {
+    with_db(state, |conn| {
+        service::set_event_reminders(conn, &event_id, &minutes)
+    })
+}
+
+#[tauri::command]
+pub fn snooze_alarm(state: State<'_, AppState>, id: String, minutes: i32) -> Result<(), ApiError> {
+    with_db(state, |conn| service::snooze_alarm(conn, &id, minutes))
+}
+
+#[tauri::command]
+pub fn dismiss_alarm(state: State<'_, AppState>, id: String) -> Result<(), ApiError> {
+    with_db(state, |conn| service::dismiss_alarm(conn, &id))
 }
 
 #[tauri::command]
@@ -513,6 +623,13 @@ mod tests {
                 update_event_occurrence,
                 delete_event_occurrence,
                 delete_event,
+                autostart_enabled,
+                set_autostart,
+                get_event_occurrence,
+                list_event_reminders,
+                set_event_reminders,
+                snooze_alarm,
+                dismiss_alarm,
                 list_backups,
                 create_backup,
                 restore_backup,
@@ -608,7 +725,7 @@ mod tests {
 
         let info: AppInfo = call(&webview, "app_info", json!({})).expect("app_info");
         assert!(info.db_ready);
-        assert_eq!(info.schema_version, 6);
+        assert_eq!(info.schema_version, 7);
     }
 
     #[test]
@@ -1034,6 +1151,33 @@ mod tests {
         assert!(info.db_ready);
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn autostart_crea_y_elimina_el_desktop_file() {
+        static ENV_LOCK: Mutex<()> = Mutex::new(());
+        let _guard = ENV_LOCK.lock().expect("bloqueo de entorno");
+        let config = std::env::temp_dir().join(format!("tempora-autostart-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&config);
+        std::fs::create_dir_all(&config).expect("crear config");
+        // SAFETY: el bloqueo serializa el cambio y solo este test lee la variable.
+        unsafe { std::env::set_var("XDG_CONFIG_HOME", &config) };
+
+        assert!(!autostart_enabled().expect("consultar"));
+        assert!(set_autostart(true).expect("activar"));
+        let desktop = config
+            .join("autostart")
+            .join("io.github.gmr027.tempora.desktop");
+        let contents = std::fs::read_to_string(&desktop).expect("leer desktop");
+        println!("desktop: {}\n{contents}", desktop.display());
+        assert!(contents.contains("--hidden"));
+        assert!(contents.contains("Type=Application"));
+        assert!(autostart_enabled().expect("consultar activo"));
+
+        assert!(!set_autostart(false).expect("desactivar"));
+        assert!(!desktop.exists());
+        unsafe { std::env::remove_var("XDG_CONFIG_HOME") };
+        let _ = std::fs::remove_dir_all(&config);
     }
 
     #[test]

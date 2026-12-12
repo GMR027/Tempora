@@ -103,6 +103,7 @@ function AppBody({ bootstrap }: { bootstrap: UseQueryResult<Bootstrap> }) {
             state.settings.theme,
             language,
             state.settings.defaultCalendarId,
+            state.settings.runInBackground,
           );
           return state;
         }}

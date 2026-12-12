@@ -19,6 +19,8 @@ const api = vi.hoisted(() => ({
   exportIcsContent: vi.fn(),
   importIcsFile: vi.fn(),
   exportIcsFile: vi.fn(),
+  autostartEnabled: vi.fn(),
+  setAutostart: vi.fn(),
 }));
 vi.mock("../bindings", () => ({ commands: api }));
 
@@ -41,6 +43,7 @@ const bootstrap: Bootstrap = {
     theme: "dark",
     language: "es",
     defaultCalendarId: "c-personal",
+    runInBackground: false,
   },
 };
 
@@ -86,8 +89,38 @@ describe("SettingsPanel", () => {
     });
     api.exportIcsContent.mockResolvedValue("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n");
     api.exportIcsFile.mockResolvedValue(null);
+    api.autostartEnabled.mockResolvedValue(false);
+    api.setAutostart.mockResolvedValue(true);
     dialog.open.mockResolvedValue("/tmp/entrada.ics");
     dialog.save.mockResolvedValue("/tmp/salida.ics");
+  });
+
+  it("guarda el segundo plano y activa el autostart", async () => {
+    api.autostartEnabled.mockResolvedValueOnce(false).mockResolvedValue(true);
+    const user = userEvent.setup();
+    renderPanel();
+
+    await user.click(
+      screen.getByRole("checkbox", {
+        name: "Cerrar la ventana y seguir en segundo plano",
+      }),
+    );
+    await user.click(screen.getByRole("checkbox", { name: "Iniciar Tempora con el sistema" }));
+    await waitFor(() => expect(api.setAutostart).toHaveBeenCalledWith(true));
+
+    await user.click(screen.getByRole("button", { name: "Guardar ajustes" }));
+
+    await waitFor(() => {
+      expect(api.updateSettings).toHaveBeenCalledWith(
+        "America/Mexico_City",
+        1,
+        "24h",
+        "dark",
+        "es",
+        "c-personal",
+        true,
+      );
+    });
   });
 
   it("exporta el calendario seleccionado a un archivo", async () => {

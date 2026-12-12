@@ -18,8 +18,9 @@ type Props = {
   calendars: Calendar[];
   defaultCalendarId?: string;
   defaultTimezone: string;
+  reminders?: number[];
   onClose: () => void;
-  onSave: (input: EventInput, scope: "this" | "all") => Promise<unknown>;
+  onSave: (input: EventInput, scope: "this" | "all", reminders: number[]) => Promise<unknown>;
   onDelete?: (scope: "this" | "all") => Promise<unknown>;
 };
 
@@ -27,6 +28,17 @@ const STATUS_OPTIONS = [
   { value: "confirmed", label: "Confirmado" },
   { value: "tentative", label: "Tentativo" },
   { value: "cancelled", label: "Cancelado" },
+] as const;
+
+const REMINDER_OPTIONS = [
+  { value: 0, label: "Al empezar" },
+  { value: 5, label: "5 minutos antes" },
+  { value: 10, label: "10 minutos antes" },
+  { value: 15, label: "15 minutos antes" },
+  { value: 30, label: "30 minutos antes" },
+  { value: 60, label: "1 hora antes" },
+  { value: 1440, label: "1 día antes" },
+  { value: 10080, label: "1 semana antes" },
 ] as const;
 
 const RECURRENCE_OPTIONS = [
@@ -67,6 +79,7 @@ export default function EventEditor({
   calendars,
   defaultCalendarId,
   defaultTimezone,
+  reminders = [],
   onClose,
   onSave,
   onDelete,
@@ -100,6 +113,7 @@ export default function EventEditor({
   const [scope, setScope] = useState<"this" | "all">(
     event?.recurring && event.occurrenceId && mode === "edit" ? "this" : "all",
   );
+  const [selectedReminders, setSelectedReminders] = useState<number[]>(reminders);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -174,6 +188,7 @@ export default function EventEditor({
           rrule: rruleForPreset(recurrence, event?.rrule),
         },
         scope,
+        selectedReminders,
       );
       setBusy(false);
       onClose();
@@ -319,6 +334,28 @@ export default function EventEditor({
               </label>
             </fieldset>
           ) : null}
+
+          <fieldset className="text-sm sm:col-span-2">
+            <legend className="mb-1 text-neutral-300">{t("Recordatorios")}</legend>
+            <div className="flex flex-wrap gap-x-4 gap-y-1">
+              {REMINDER_OPTIONS.map((option) => (
+                <label className="inline-flex items-center gap-1" key={option.value}>
+                  <input
+                    checked={selectedReminders.includes(option.value)}
+                    onChange={(event_) => {
+                      setSelectedReminders((previous) =>
+                        event_.target.checked
+                          ? [...previous, option.value].sort((a, b) => a - b)
+                          : previous.filter((value) => value !== option.value),
+                      );
+                    }}
+                    type="checkbox"
+                  />
+                  {t(option.label)}
+                </label>
+              ))}
+            </div>
+          </fieldset>
 
           <label className="flex items-center gap-2 text-sm sm:col-span-2">
             <input

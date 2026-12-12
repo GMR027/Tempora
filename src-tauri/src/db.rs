@@ -8,7 +8,7 @@ use std::path::Path;
 use rusqlite::Connection;
 
 /// Última versión de esquema que conoce esta build.
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 7;
 
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001_init.sql")),
@@ -17,6 +17,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (4, include_str!("../migrations/0004_recurrence.sql")),
     (5, include_str!("../migrations/0005_tasks_search.sql")),
     (6, include_str!("../migrations/0006_portability.sql")),
+    (7, include_str!("../migrations/0007_reminders.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -164,7 +165,7 @@ mod tests {
             )
             .expect("leer schema_version");
         assert_eq!(value, SCHEMA_VERSION.to_string());
-        assert_eq!(value, "6");
+        assert_eq!(value, "7");
     }
 
     #[test]
@@ -182,6 +183,8 @@ mod tests {
             "settings",
             "tasks",
             "search_index",
+            "reminders",
+            "alarm_jobs",
         ] {
             let existe: i64 = conn
                 .query_row(
@@ -209,7 +212,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("versión v2");
-        assert_eq!(version, 6);
+        assert_eq!(version, 7);
         for table in ["calendars", "events", "tasks"] {
             let exists: i64 = conn
                 .query_row(
@@ -516,7 +519,7 @@ mod tests {
             error,
             DbError::DatabaseNewer {
                 found: 99,
-                supported: 6
+                supported: 7
             }
         ));
 
@@ -554,7 +557,7 @@ mod tests {
             error,
             DbError::DatabaseNewer {
                 found: 99,
-                supported: 6
+                supported: 7
             }
         ));
     }

@@ -1,0 +1,15 @@
+[WebServer] [INEFFECTIVE_DYNAMIC_IMPORT] node_modules/@tauri-apps/api/event.js is dynamically imported by src/components/AppShell.tsx but also statically imported by src/bindings.ts, dynamic import will not move module into another chunk.
+[WebServer] 
+
+Running 8 tests using 1 worker
+
+  ✓  1 e2e/calendario.spec.ts:398:1 › onboarding, evento y visibilidad con FullCalendar real (1.4s)
+  ✓  2 e2e/calendario.spec.ts:422:1 › edita una sola ocurrencia de una serie (907ms)
+  ✓  3 e2e/calendario.spec.ts:441:1 › guarda recordatorios y los recupera al editar (808ms)
+  ✓  4 e2e/calendario.spec.ts:457:1 › crea una serie diaria y la muestra en el calendario (593ms)
+  ✓  5 e2e/calendario.spec.ts:471:1 › edita todas las ocurrencias de una serie (968ms)
+  ✓  6 e2e/calendario.spec.ts:491:1 › crea una tarea, la superpone y la completa (1.7s)
+  ✓  7 e2e/calendario.spec.ts:525:1 › cambia idioma y crea una copia desde ajustes (734ms)
+  ✓  8 e2e/calendario.spec.ts:540:1 › la búsqueda ignora acentos y no devuelve resultados obsoletos (1.2s)
+
+  8 passed (12.6s)

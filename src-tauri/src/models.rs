@@ -22,6 +22,27 @@ pub struct Settings {
     pub theme: String,
     pub language: String,
     pub default_calendar_id: Option<String>,
+    pub run_in_background: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Reminder {
+    pub id: String,
+    pub event_id: String,
+    pub minutes_before: i32,
+}
+
+/// Recordatorio disparado, usado por la UI y las notificaciones.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AlarmNotification {
+    pub id: String,
+    pub event_id: String,
+    pub title: String,
+    pub start_local: String,
+    pub trigger_utc: String,
+    pub occurrence_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]

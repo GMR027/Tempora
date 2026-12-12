@@ -13,13 +13,20 @@ export const commands = {
 	updateCalendar: (id: string, name: string, color: string, options?: InvokeOptions) => __TAURI_INVOKE<Calendar>("update_calendar", { id, name, color }, options),
 	setCalendarVisible: (id: string, visible: boolean, options?: InvokeOptions) => __TAURI_INVOKE<Calendar>("set_calendar_visible", { id, visible }, options),
 	deleteCalendar: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_calendar", { id }, options),
-	updateSettings: (timezone: string, weekStart: number, timeFormat: string, theme: string, language: string, defaultCalendarId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<Settings_Serialize>("update_settings", { timezone, weekStart, timeFormat, theme, language, defaultCalendarId }, options),
+	updateSettings: (timezone: string, weekStart: number, timeFormat: string, theme: string, language: string, defaultCalendarId: string | null, runInBackground: boolean, options?: InvokeOptions) => __TAURI_INVOKE<Settings_Serialize>("update_settings", { timezone, weekStart, timeFormat, theme, language, defaultCalendarId, runInBackground }, options),
 	listEvents: (rangeStart: string, rangeEnd: string, timezone: string, options?: InvokeOptions) => __TAURI_INVOKE<Event_Serialize[]>("list_events", { rangeStart, rangeEnd, timezone }, options),
 	createEvent: (input: EventInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Event_Serialize>("create_event", { input }, options),
 	updateEvent: (id: string, input: EventInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Event_Serialize>("update_event", { id, input }, options),
 	updateEventOccurrence: (id: string, occurrenceId: string, input: EventInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Event_Serialize>("update_event_occurrence", { id, occurrenceId, input }, options),
 	deleteEventOccurrence: (id: string, occurrenceId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_event_occurrence", { id, occurrenceId }, options),
 	deleteEvent: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_event", { id }, options),
+	autostartEnabled: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("autostart_enabled", undefined, options),
+	setAutostart: (enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("set_autostart", { enabled }, options),
+	getEventOccurrence: (eventId: string, occurrenceLocal: string, timezone: string, options?: InvokeOptions) => __TAURI_INVOKE<Event_Serialize>("get_event_occurrence", { eventId, occurrenceLocal, timezone }, options),
+	listEventReminders: (eventId: string, options?: InvokeOptions) => __TAURI_INVOKE<Reminder[]>("list_event_reminders", { eventId }, options),
+	setEventReminders: (eventId: string, minutes: number[], options?: InvokeOptions) => __TAURI_INVOKE<Reminder[]>("set_event_reminders", { eventId, minutes }, options),
+	snoozeAlarm: (id: string, minutes: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("snooze_alarm", { id, minutes }, options),
+	dismissAlarm: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("dismiss_alarm", { id }, options),
 	listBackups: (options?: InvokeOptions) => __TAURI_INVOKE<BackupInfo[]>("list_backups", undefined, options),
 	createBackup: (options?: InvokeOptions) => __TAURI_INVOKE<BackupInfo>("create_backup", undefined, options),
 	restoreBackup: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<Bootstrap_Serialize>("restore_backup", { name }, options),
@@ -246,6 +253,12 @@ export type ImportReport = {
 	errors: string[],
 };
 
+export type Reminder = {
+	id: string,
+	eventId: string,
+	minutesBefore: number,
+};
+
 /**  Resultados agrupados de la búsqueda. */
 export type SearchResults = SearchResults_Serialize | SearchResults_Deserialize;
 
@@ -270,6 +283,7 @@ export type Settings_Deserialize = {
 	theme: string,
 	language: string,
 	defaultCalendarId?: string | null,
+	runInBackground: boolean,
 };
 
 export type Settings_Serialize = {
@@ -279,6 +293,7 @@ export type Settings_Serialize = {
 	theme: string,
 	language: string,
 	defaultCalendarId: string | null,
+	runInBackground: boolean,
 };
 
 export type Task = Task_Serialize | Task_Deserialize;

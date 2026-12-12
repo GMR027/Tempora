@@ -101,6 +101,13 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
     queryFn: () => commands.listTasks(),
   });
 
+  const remindersQuery = useQuery({
+    queryKey: ["event-reminders", editor?.mode === "edit" ? editor.event.id : null],
+    queryFn: () =>
+      editor?.mode === "edit" ? commands.listEventReminders(editor.event.id) : Promise.resolve([]),
+    enabled: editor?.mode === "edit",
+  });
+
   const create = useMutation({
     mutationFn: ({ name, color }: { name: string; color: string }) =>
       commands.createCalendar(name, color),
@@ -309,20 +316,23 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
     );
   }, []);
 
-  async function saveEvent(input: EventInput, scope: "this" | "all") {
+  async function saveEvent(input: EventInput, scope: "this" | "all", reminders: number[]) {
+    let saved: Event;
     if (editor?.mode === "edit") {
       if (editor.event.recurring && editor.event.occurrenceId && scope === "this") {
-        await updateOccurrence.mutateAsync({
+        saved = await updateOccurrence.mutateAsync({
           id: editor.event.id,
           occurrenceId: editor.event.occurrenceId,
           input,
         });
       } else {
-        await updateEvent.mutateAsync({ id: editor.event.id, input });
+        saved = await updateEvent.mutateAsync({ id: editor.event.id, input });
       }
     } else {
-      await createEvent.mutateAsync(input);
+      saved = await createEvent.mutateAsync(input);
     }
+    await commands.setEventReminders(saved.id, reminders);
+    await queryClient.invalidateQueries({ queryKey: ["event-reminders", saved.id] });
   }
 
   async function deleteCurrentEvent(scope: "this" | "all") {
@@ -337,6 +347,45 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
       }
     }
   }
+
+  useEffect(() => {
+    if (!("__TAURI_INTERNALS__" in window)) {
+      return;
+    }
+    let dispose: (() => void) | undefined;
+    let cancelled = false;
+    void import("@tauri-apps/api/event")
+      .then(({ listen }) =>
+        listen<{
+          eventId: string;
+          occurrenceId: string;
+        }>("open-event", async ({ payload }) => {
+          try {
+            const event = await commands.getEventOccurrence(
+              payload.eventId,
+              payload.occurrenceId,
+              bootstrap.settings.timezone,
+            );
+            setEditor({ mode: "edit", event });
+            await queryClient.invalidateQueries({ queryKey: ["events"] });
+          } catch {
+            // La alarma ya no existe o el evento fue borrado.
+          }
+        }),
+      )
+      .then((unlisten) => {
+        if (cancelled) {
+          unlisten();
+        } else {
+          dispose = unlisten;
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      dispose?.();
+    };
+  }, [bootstrap.settings.timezone, queryClient]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -434,7 +483,7 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
         <div>
           <h1 className="text-xl font-semibold">Tempora</h1>
           <p className="text-xs tracking-widest text-neutral-500 uppercase">
-            {t("F5 · Portabilidad")}
+            {t("F6 · Recordatorios")}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 md:gap-3">
@@ -671,6 +720,13 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
 
       {editor ? (
         <EventEditor
+          key={
+            editor.mode === "edit"
+              ? `edit-${editor.event.id}-${(remindersQuery.data ?? [])
+                  .map((reminder) => reminder.minutesBefore)
+                  .join("-")}`
+              : "create"
+          }
           calendars={bootstrap.calendars}
           defaultAllDay={editorDefaults.allDay}
           defaultEnd={editorDefaults.end}
@@ -682,6 +738,7 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
           onClose={() => setEditor(null)}
           onDelete={editor.mode === "edit" ? deleteCurrentEvent : undefined}
           onSave={saveEvent}
+          reminders={(remindersQuery.data ?? []).map((reminder) => reminder.minutesBefore)}
         />
       ) : null}
 
