@@ -1,9 +1,10 @@
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import { commands, type Bootstrap } from "./bindings";
 import AppShell from "./components/AppShell";
 import Onboarding from "./components/Onboarding";
+import RecoveryPanel from "./components/RecoveryPanel";
 import { bootstrapQueryKey, errorMessage } from "./lib/app";
 import { I18nProvider, useI18n } from "./lib/i18n";
 
@@ -48,6 +49,7 @@ export default function App() {
 
 function AppBody({ bootstrap }: { bootstrap: UseQueryResult<Bootstrap> }) {
   const { t } = useI18n();
+  const [recovering, setRecovering] = useState(false);
 
   if (bootstrap.isPending) {
     return (
@@ -65,13 +67,23 @@ function AppBody({ bootstrap }: { bootstrap: UseQueryResult<Bootstrap> }) {
           <p className="text-sm text-red-400" role="alert">
             {errorMessage(bootstrap.error)}
           </p>
-          <button
-            className="rounded border border-neutral-600 px-4 py-2 text-sm"
-            onClick={() => bootstrap.refetch()}
-            type="button"
-          >
-            {t("Reintentar")}
-          </button>
+          <div className="flex flex-wrap justify-center gap-2">
+            <button
+              className="rounded border border-neutral-600 px-4 py-2 text-sm"
+              onClick={() => bootstrap.refetch()}
+              type="button"
+            >
+              {t("Reintentar")}
+            </button>
+            <button
+              className="rounded bg-indigo-600 px-4 py-2 text-sm text-white"
+              onClick={() => setRecovering((value) => !value)}
+              type="button"
+            >
+              {t("Restaurar copia")}
+            </button>
+          </div>
+          {recovering ? <RecoveryPanel onRestored={() => bootstrap.refetch()} /> : null}
         </div>
       </main>
     );

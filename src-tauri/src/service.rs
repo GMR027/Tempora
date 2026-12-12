@@ -88,6 +88,8 @@ pub enum ServiceError {
     BackupNotFound,
     #[error("el backup está dañado o es incompatible")]
     InvalidBackup,
+    #[error("error de backup: {0}")]
+    Backup(String),
     #[error(transparent)]
     Db(#[from] DbError),
     #[error(transparent)]

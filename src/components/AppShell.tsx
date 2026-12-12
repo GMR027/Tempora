@@ -341,7 +341,7 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-        if (editor || taskEditor) {
+        if (editor || taskEditor || settingsOpen) {
           return;
         }
         event.preventDefault();
@@ -354,6 +354,7 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
         target?.closest("input, textarea, select, [contenteditable='true']") ||
         editor ||
         taskEditor ||
+        settingsOpen ||
         event.ctrlKey ||
         event.metaKey ||
         event.altKey
@@ -372,7 +373,7 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editor, taskEditor, openCreateEventNow]);
+  }, [editor, taskEditor, settingsOpen, openCreateEventNow]);
 
   const calendarsById = new Map(bootstrap.calendars.map((calendar) => [calendar.id, calendar]));
   const eventViewEvents: ViewEvent[] = (eventsQuery.data ?? [])
@@ -438,7 +439,7 @@ export default function AppShell({ bootstrap }: { bootstrap: Bootstrap }) {
         </div>
         <div className="flex flex-wrap items-center gap-2 md:gap-3">
           <p className="hidden text-xs text-neutral-500 sm:block">
-            {bootstrap.settings.timezone} · semana empieza en{" "}
+            {bootstrap.settings.timezone} · {t("semana empieza en")}{" "}
             {t(
               WEEK_START_OPTIONS.find((option) => option.value === bootstrap.settings.weekStart)
                 ?.label ?? "Lunes",

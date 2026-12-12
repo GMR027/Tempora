@@ -23,7 +23,7 @@ Los ajustes incorporan formato de hora 12/24 h, tema, idioma es/en, calendario p
 | i18n | Interfaz completa es/en con diccionario propio | Hecho |
 | Archivos | Diálogo del sistema vía `tauri-plugin-dialog` (portal XDG en Flatpak) | Hecho |
 | Android | Layout responsive, vista de agenda en móvil y smoke del núcleo | Hecho |
-| Pruebas | 115 Rust, 68 web y 7 E2E Playwright | Hecho |
+| Pruebas | 122 Rust, 70 web y 7 E2E Playwright | Hecho |
 | Builds | RPM, Flatpak y APK verificados | Hecho |
 
 ## 3. Modelo y reglas
@@ -52,11 +52,11 @@ Los ajustes incorporan formato de hora 12/24 h, tema, idioma es/en, calendario p
 
 | Suite | Resultado |
 |---|---|
-| `cargo test` | 115/115 |
-| `vitest run --coverage` | 68/68 |
+| `cargo test` | 122/122 |
+| `vitest run --coverage` | 70/70 |
 | Playwright E2E | 7/7 |
-| Cobertura Rust | 94,85 % líneas (ICS 90,35 %) |
-| Cobertura web | 87,04 % líneas, 78,82 % ramas |
+| Cobertura Rust | 94,66 % líneas (ICS 90,44 %) |
+| Cobertura web | 84,06 % líneas, 76,55 % ramas |
 | `tsc`, ESLint, Prettier, Clippy, fmt | Limpios |
 
 Casos cubiertos:
@@ -81,7 +81,7 @@ Casos cubiertos:
 - Tarea «Tarea Android» creada, visible en el panel y contador.
 - Búsqueda «Android» devuelve evento y tarea.
 - Capturas en `evidencia/android-*.png`.
-- Limitación: el selector de archivos ICS en Android no se probó (el checkpoint cubre el núcleo); se validará en F10.
+- ICS en Android: importación por selector de archivos del sistema y exportación por hoja de compartir/portapapeles/texto; pendiente de la prueba final en el dispositivo por inestabilidad del puerto ADB.
 
 ## 7. Evidencia
 
@@ -105,7 +105,7 @@ Casos cubiertos:
 2. **TZID no IANA:** una zona personalizada inválida se reporta por elemento y no aborta el archivo.
 3. **Sin sincronización de borrados:** un evento eliminado en el `.ics` no borra el registro local; la importación crea/actualiza.
 4. **Excepciones locales no presentes en el ICS:** los overrides se conservan; las EXDATE del evento se reemplazan por las del archivo al actualizar.
-5. **Selector ICS en Android:** no probado; el diálogo móvil puede devolver content URIs que Rust no lee.
+5. **ICS en Android:** la importación usa el `<input type=file>` del WebView (contenido, no ruta) y la exportación usa compartir/portapapeles/texto; falta la prueba final en el dispositivo por la conexión ADB inestable.
 6. **Tema claro mínimo:** el sistema visual completo llega en F9.
 7. **Errores del backend:** los mensajes de validación de Rust siguen en español; los códigos permiten traducirlos en una fase posterior.
 8. **DURATION:** se usan `DTEND`/`DUE`; un VEVENT solo con `DURATION` recibe una hora de fin por defecto.

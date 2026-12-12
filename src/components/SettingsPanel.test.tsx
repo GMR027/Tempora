@@ -15,6 +15,8 @@ const api = vi.hoisted(() => ({
   listBackups: vi.fn(),
   createBackup: vi.fn(),
   restoreBackup: vi.fn(),
+  importIcsContent: vi.fn(),
+  exportIcsContent: vi.fn(),
   importIcsFile: vi.fn(),
   exportIcsFile: vi.fn(),
 }));
@@ -66,6 +68,14 @@ describe("SettingsPanel", () => {
       createdAt: "2026-12-12T10:00:00Z",
       sizeBytes: 4096,
     });
+    api.importIcsContent.mockResolvedValue({
+      eventsCreated: 1,
+      eventsUpdated: 0,
+      tasksCreated: 2,
+      tasksUpdated: 0,
+      skipped: 0,
+      errors: [],
+    });
     api.importIcsFile.mockResolvedValue({
       eventsCreated: 1,
       eventsUpdated: 0,
@@ -74,6 +84,7 @@ describe("SettingsPanel", () => {
       skipped: 0,
       errors: [],
     });
+    api.exportIcsContent.mockResolvedValue("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n");
     api.exportIcsFile.mockResolvedValue(null);
     dialog.open.mockResolvedValue("/tmp/entrada.ics");
     dialog.save.mockResolvedValue("/tmp/salida.ics");
@@ -86,6 +97,7 @@ describe("SettingsPanel", () => {
     await user.click(screen.getByRole("button", { name: "Exportar ICS" }));
 
     await waitFor(() => {
+      expect(api.exportIcsContent).toHaveBeenCalledWith("c-personal", "America/Mexico_City");
       expect(api.exportIcsFile).toHaveBeenCalledWith(
         "/tmp/salida.ics",
         "c-personal",
@@ -98,18 +110,23 @@ describe("SettingsPanel", () => {
   it("importa un archivo y muestra el reporte", async () => {
     const user = userEvent.setup();
     renderPanel();
+    const file = new File(["contenido"], "entrada.ics", { type: "text/calendar" });
 
-    await user.click(screen.getByRole("button", { name: "Importar ICS" }));
+    await user.upload(screen.getByLabelText("Archivo ICS"), file);
 
     await waitFor(() => {
-      expect(api.importIcsFile).toHaveBeenCalledWith(
-        "/tmp/entrada.ics",
+      expect(api.importIcsContent).toHaveBeenCalledWith(
+        "contenido",
         "c-personal",
         "America/Mexico_City",
       );
     });
     expect(await screen.findByText("Importación completada")).toBeVisible();
-    expect(screen.getByText(/1 eventos · 2 tareas · 0 omitidos/)).toBeVisible();
+    expect(
+      screen.getByText(
+        /1 eventos nuevos · 0 eventos actualizados · 2 tareas nuevas · 0 tareas actualizadas · 0 omitidos/,
+      ),
+    ).toBeVisible();
   });
 
   it("confirma y restaura una copia", async () => {

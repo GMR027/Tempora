@@ -1,6 +1,6 @@
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { save } from "@tauri-apps/plugin-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import {
   commands,
@@ -59,6 +59,9 @@ export default function SettingsPanel({ bootstrap, onClose }: Props) {
   const [restoring, setRestoring] = useState<string | null>(null);
   const [icsCalendarId, setIcsCalendarId] = useState(defaultCalendarId);
   const [report, setReport] = useState<ImportReport | null>(null);
+  const [exportedIcs, setExportedIcs] = useState<string | null>(null);
+  const icsFileRef = useRef<HTMLInputElement | null>(null);
+  const isAndroid = /Android/i.test(navigator.userAgent);
 
   const backupsQuery = useQuery({
     queryKey: ["backups"],
@@ -111,20 +114,9 @@ export default function SettingsPanel({ bootstrap, onClose }: Props) {
   });
 
   const importIcs = useMutation({
-    mutationFn: async () => {
-      const path = await open({
-        multiple: false,
-        filters: [{ name: "iCalendar", extensions: ["ics"] }],
-      });
-      if (!path) {
-        return null;
-      }
-      return commands.importIcsFile(String(path), icsCalendarId, bootstrap.settings.timezone);
-    },
+    mutationFn: async (file: File) =>
+      commands.importIcsContent(await file.text(), icsCalendarId, bootstrap.settings.timezone),
     onSuccess: async (result) => {
-      if (!result) {
-        return;
-      }
       setReport(result);
       setError(null);
       await queryClient.invalidateQueries({
@@ -135,8 +127,33 @@ export default function SettingsPanel({ bootstrap, onClose }: Props) {
   });
 
   const exportIcs = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (): Promise<
+      { mode: "saved" | "shared" | "copied" | "manual"; content: string } | false
+    > => {
       const calendar = bootstrap.calendars.find((item) => item.id === icsCalendarId);
+      const content = await commands.exportIcsContent(icsCalendarId, bootstrap.settings.timezone);
+      if (isAndroid) {
+        const file = new File([content], `tempora-${calendar?.name ?? "calendario"}.ics`, {
+          type: "text/calendar",
+        });
+        const shareNavigator = navigator as Navigator & {
+          canShare?: (data?: ShareData) => boolean;
+          share?: (data?: ShareData) => Promise<void>;
+        };
+        if (shareNavigator.canShare?.({ files: [file] }) && shareNavigator.share) {
+          await shareNavigator.share({ files: [file], title: "Tempora" });
+          return { mode: "shared", content };
+        }
+        if (navigator.clipboard?.writeText) {
+          try {
+            await navigator.clipboard.writeText(content);
+            return { mode: "copied", content };
+          } catch {
+            return { mode: "manual", content };
+          }
+        }
+        return { mode: "manual", content };
+      }
       const path = await save({
         defaultPath: `tempora-${calendar?.name ?? "calendario"}.ics`,
         filters: [{ name: "iCalendar", extensions: ["ics"] }],
@@ -145,12 +162,22 @@ export default function SettingsPanel({ bootstrap, onClose }: Props) {
         return false;
       }
       await commands.exportIcsFile(path, icsCalendarId, bootstrap.settings.timezone);
-      return true;
+      return { mode: "saved", content };
     },
-    onSuccess: (exported) => {
-      if (exported) {
-        setError(null);
+    onSuccess: (result) => {
+      if (!result) {
+        return;
+      }
+      setError(null);
+      setExportedIcs(result.mode === "saved" ? null : result.content);
+      if (result.mode === "saved") {
         setMessage(t("Exportación completada"));
+      } else if (result.mode === "shared") {
+        setMessage(t("ICS compartido."));
+      } else if (result.mode === "copied") {
+        setMessage(t("ICS copiado al portapapeles."));
+      } else {
+        setMessage(t("Copia el texto ICS manualmente."));
       }
     },
     onError: (cause) => setError(errorMessage(cause)),
@@ -173,6 +200,12 @@ export default function SettingsPanel({ bootstrap, onClose }: Props) {
       aria-label={t("Ajustes")}
       aria-modal="true"
       className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-3 md:p-6"
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          onClose();
+        }
+      }}
       role="dialog"
     >
       <div className="w-full max-w-3xl space-y-6 rounded-lg border border-neutral-700 bg-neutral-900 p-4 text-neutral-100 md:p-6">
@@ -384,11 +417,25 @@ export default function SettingsPanel({ bootstrap, onClose }: Props) {
             <button
               className="rounded border border-neutral-600 px-3 py-1.5 text-xs"
               disabled={importIcs.isPending}
-              onClick={() => importIcs.mutate()}
+              onClick={() => icsFileRef.current?.click()}
               type="button"
             >
               {t("Importar ICS")}
             </button>
+            <input
+              accept=".ics,text/calendar"
+              aria-label={t("Archivo ICS")}
+              className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file) {
+                  importIcs.mutate(file);
+                }
+              }}
+              ref={icsFileRef}
+              type="file"
+            />
             <button
               className="rounded border border-neutral-600 px-3 py-1.5 text-xs"
               disabled={exportIcs.isPending}
@@ -402,9 +449,9 @@ export default function SettingsPanel({ bootstrap, onClose }: Props) {
             <div className="rounded border border-neutral-700 bg-neutral-950 p-2 text-xs">
               <p className="font-medium">{t("Importación completada")}</p>
               <p>
-                {report.eventsCreated + report.eventsUpdated} {t("eventos")} ·{" "}
-                {report.tasksCreated + report.tasksUpdated} {t("tareas")} · {report.skipped}{" "}
-                {t("omitidos")}
+                {report.eventsCreated} {t("eventos nuevos")} · {report.eventsUpdated}{" "}
+                {t("eventos actualizados")} · {report.tasksCreated} {t("tareas nuevas")} ·{" "}
+                {report.tasksUpdated} {t("tareas actualizadas")} · {report.skipped} {t("omitidos")}
               </p>
               {report.errors.length > 0 ? (
                 <ul className="mt-1 list-inside list-disc text-amber-300">
@@ -413,6 +460,30 @@ export default function SettingsPanel({ bootstrap, onClose }: Props) {
                   ))}
                 </ul>
               ) : null}
+            </div>
+          ) : null}
+          {exportedIcs ? (
+            <div className="space-y-1">
+              <textarea
+                aria-label={t("Contenido ICS")}
+                className="h-32 w-full rounded border border-neutral-600 bg-neutral-950 p-2 font-mono text-[10px]"
+                readOnly
+                value={exportedIcs}
+              />
+              <button
+                className="rounded border border-neutral-600 px-2 py-1 text-xs"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(exportedIcs);
+                    setMessage(t("ICS copiado al portapapeles."));
+                  } catch {
+                    setError(t("No se pudo copiar el ICS."));
+                  }
+                }}
+                type="button"
+              >
+                {t("Copiar ICS")}
+              </button>
             </div>
           ) : null}
         </section>

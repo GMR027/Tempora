@@ -45,13 +45,32 @@ pub fn create_backup(
     directory: &Path,
     prefix: &str,
 ) -> Result<BackupInfo, ServiceError> {
-    std::fs::create_dir_all(directory).map_err(|error| {
-        ServiceError::InvalidIcs(format!("no se pudo crear el backup: {error}"))
-    })?;
+    write_backup(conn, directory, prefix, true)
+}
+
+/// Crea la copia previa a una restauración sin rotar: la copia seleccionada
+/// debe seguir existiendo hasta que el reemplazo termine.
+pub fn create_pre_restore_backup(
+    conn: &Connection,
+    directory: &Path,
+) -> Result<BackupInfo, ServiceError> {
+    write_backup(conn, directory, "pre-restore", false)
+}
+
+fn write_backup(
+    conn: &Connection,
+    directory: &Path,
+    prefix: &str,
+    prune: bool,
+) -> Result<BackupInfo, ServiceError> {
+    std::fs::create_dir_all(directory)
+        .map_err(|error| ServiceError::Backup(format!("no se pudo crear el backup: {error}")))?;
     let name = timestamp_name(prefix);
     let path = directory.join(&name);
     conn.execute("VACUUM INTO ?1", params![path.to_string_lossy()])?;
-    prune_backups(directory)?;
+    if prune {
+        prune_backups(directory)?;
+    }
     backup_info(&path).ok_or(ServiceError::InvalidBackup)
 }
 
@@ -85,7 +104,7 @@ pub fn list_backups(directory: &Path) -> Result<Vec<BackupInfo>, ServiceError> {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(backups),
         Err(error) => {
-            return Err(ServiceError::InvalidIcs(format!(
+            return Err(ServiceError::Backup(format!(
                 "no se pudo listar backups: {error}"
             )));
         }
@@ -121,7 +140,7 @@ fn newest_backup(directory: &Path) -> Result<Option<PathBuf>, ServiceError> {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => {
-            return Err(ServiceError::InvalidIcs(format!(
+            return Err(ServiceError::Backup(format!(
                 "no se pudo leer backups: {error}"
             )));
         }
@@ -141,7 +160,7 @@ fn newest_backup(directory: &Path) -> Result<Option<PathBuf>, ServiceError> {
 
 pub fn prune_backups(directory: &Path) -> Result<(), ServiceError> {
     let mut entries: Vec<_> = std::fs::read_dir(directory)
-        .map_err(|error| ServiceError::InvalidIcs(format!("no se pudo leer backups: {error}")))?
+        .map_err(|error| ServiceError::Backup(format!("no se pudo leer backups: {error}")))?
         .flatten()
         .map(|entry| entry.path())
         .filter(|path| path.extension().and_then(|value| value.to_str()) == Some("db"))
@@ -189,8 +208,28 @@ pub fn validate_backup(path: &Path) -> Result<(), ServiceError> {
     if !(1..=SCHEMA_VERSION).contains(&version) {
         return Err(ServiceError::InvalidBackup);
     }
-    conn.query_row("SELECT count(*) FROM users", [], |row| row.get::<_, i64>(0))
-        .map_err(|_| ServiceError::InvalidBackup)?;
+    for table in [
+        "users",
+        "calendars",
+        "events",
+        "tasks",
+        "event_exdates",
+        "event_overrides",
+        "settings",
+        "app_meta",
+        "search_index",
+    ] {
+        let exists: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                [table],
+                |row| row.get(0),
+            )
+            .map_err(|_| ServiceError::InvalidBackup)?;
+        if exists != 1 {
+            return Err(ServiceError::InvalidBackup);
+        }
+    }
     Ok(())
 }
 
@@ -200,15 +239,46 @@ pub fn restore_database(
     database_path: &Path,
 ) -> Result<Connection, ServiceError> {
     validate_backup(backup_path)?;
-    let wal = PathBuf::from(format!("{}-wal", database_path.display()));
-    let shm = PathBuf::from(format!("{}-shm", database_path.display()));
-    std::fs::copy(backup_path, database_path)
-        .map_err(|error| ServiceError::InvalidIcs(format!("no se pudo restaurar: {error}")))?;
-    let _ = std::fs::remove_file(wal);
-    let _ = std::fs::remove_file(shm);
-    let mut conn = db::open(database_path)?;
-    crate::service::repair_defaults(&mut conn)?;
-    Ok(conn)
+    let temp = PathBuf::from(format!("{}.restore-tmp", database_path.display()));
+    let previous = PathBuf::from(format!("{}.before-restore", database_path.display()));
+    let _ = std::fs::remove_file(&temp);
+    let _ = std::fs::remove_file(&previous);
+
+    std::fs::copy(backup_path, &temp)
+        .map_err(|error| ServiceError::Backup(format!("no se pudo restaurar: {error}")))?;
+
+    let had_database = database_path.exists();
+    if had_database {
+        std::fs::rename(database_path, &previous).map_err(|error| {
+            ServiceError::Backup(format!("no se pudo apartar la base actual: {error}"))
+        })?;
+    }
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let _ = std::fs::remove_file(format!("{}{suffix}", database_path.display()));
+    }
+    if let Err(error) = std::fs::rename(&temp, database_path) {
+        if had_database {
+            let _ = std::fs::rename(&previous, database_path);
+        }
+        return Err(ServiceError::Backup(format!(
+            "no se pudo activar la copia: {error}"
+        )));
+    }
+
+    match db::open(database_path) {
+        Ok(mut conn) => {
+            let _ = std::fs::remove_file(&previous);
+            crate::service::repair_defaults(&mut conn)?;
+            Ok(conn)
+        }
+        Err(error) => {
+            let _ = std::fs::remove_file(database_path);
+            if had_database {
+                let _ = std::fs::rename(&previous, database_path);
+            }
+            Err(error.into())
+        }
+    }
 }
 
 #[cfg(test)]
@@ -260,6 +330,46 @@ mod tests {
         assert_eq!(name, "Personal");
         drop(restored);
 
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn la_copia_previa_no_rota_la_seleccionada() {
+        let mut conn = Connection::open_in_memory().expect("memoria");
+        db::migrate(&mut conn).expect("migrar");
+        crate::service::complete_onboarding(&mut conn, "UTC", 1).expect("onboarding");
+        let dir = temp_dir("pre-restore");
+        for _ in 0..9 {
+            create_backup(&conn, &dir, "tempora").expect("backup");
+        }
+        let backups = list_backups(&dir).expect("listar");
+        assert_eq!(backups.len(), KEEP_BACKUPS);
+        let selected = dir.join(backups.last().expect("más antigua").name.clone());
+        assert!(selected.is_file());
+
+        create_pre_restore_backup(&conn, &dir).expect("pre-restore");
+        assert!(selected.is_file(), "la copia elegida no debe rotarse");
+        assert_eq!(list_backups(&dir).expect("listar").len(), KEEP_BACKUPS + 1);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn rechaza_backups_sin_tablas_requeridas() {
+        let dir = temp_dir("incompleto");
+        let path = dir.join("incompleto.db");
+        let conn = Connection::open(&path).expect("crear");
+        conn.execute_batch(
+            "CREATE TABLE users (id TEXT PRIMARY KEY);
+             CREATE TABLE app_meta (key TEXT PRIMARY KEY, value TEXT);
+             PRAGMA user_version = 6;",
+        )
+        .expect("esquema incompleto");
+        drop(conn);
+        assert!(matches!(
+            validate_backup(&path),
+            Err(ServiceError::InvalidBackup)
+        ));
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -50,7 +50,7 @@ struct Moment {
 #[derive(Clone)]
 struct ParsedEvent {
     uid: String,
-    recurrence_key: Option<String>,
+    recurrence_id: Option<DatePerhapsTime>,
     input: EventInput,
     exdates: Vec<String>,
 }
@@ -165,6 +165,55 @@ fn parse_ical_value(
     })
 }
 
+fn truncate_chars(value: &str, max: usize) -> String {
+    value.chars().take(max).collect()
+}
+
+fn importable_url(value: &str) -> String {
+    let value = value.trim();
+    let lower = value.to_ascii_lowercase();
+    if value.chars().count() <= 2048
+        && !value
+            .chars()
+            .any(|character| character.is_control() || character.is_whitespace())
+        && (value.is_empty() || lower.starts_with("http://") || lower.starts_with("https://"))
+    {
+        value.to_string()
+    } else {
+        String::new()
+    }
+}
+
+fn parse_duration(value: &str) -> Option<chrono::Duration> {
+    let value = value.trim();
+    let mut chars = value.chars();
+    if chars.next()? != 'P' {
+        return None;
+    }
+    let mut total = chrono::Duration::zero();
+    let mut number = String::new();
+    for character in chars {
+        if character == 'T' {
+            continue;
+        }
+        if character.is_ascii_digit() {
+            number.push(character);
+            continue;
+        }
+        let amount: i64 = number.parse().ok()?;
+        number.clear();
+        total += match character.to_ascii_uppercase() {
+            'W' => chrono::Duration::weeks(amount),
+            'D' => chrono::Duration::days(amount),
+            'H' => chrono::Duration::hours(amount),
+            'M' => chrono::Duration::minutes(amount),
+            'S' => chrono::Duration::seconds(amount),
+            _ => return None,
+        };
+    }
+    number.is_empty().then_some(total)
+}
+
 fn event_status(value: Option<EventStatus>) -> &'static str {
     match value {
         Some(EventStatus::Tentative) => "tentative",
@@ -209,13 +258,25 @@ fn parse_event(event: &IcsEvent, fallback: Tz) -> Result<ParsedEvent, ServiceErr
     let end = match event.get_end() {
         Some(value) => moment_from(&value, timezone)?,
         None => {
+            let duration = match event.property_value("DURATION") {
+                Some(value) => parse_duration(value)
+                    .ok_or_else(|| ServiceError::InvalidIcs("DURATION inválido".into()))?,
+                None => {
+                    if start.all_day {
+                        chrono::Duration::days(1)
+                    } else {
+                        chrono::Duration::hours(1)
+                    }
+                }
+            };
             if start.all_day {
-                let end = start.local.date() + chrono::Duration::days(1);
+                let days = duration.num_days().max(1);
+                let end = start.local.date() + chrono::Duration::days(days);
                 moment_from(&DatePerhapsTime::Date(end), timezone)?
             } else {
                 moment_from(
                     &DatePerhapsTime::DateTime(CalendarDateTime::WithTimezone {
-                        date_time: start.local + chrono::Duration::hours(1),
+                        date_time: start.local + duration,
                         tzid: timezone.name().to_string(),
                     }),
                     timezone,
@@ -272,17 +333,7 @@ fn parse_event(event: &IcsEvent, fallback: Tz) -> Result<ParsedEvent, ServiceErr
         }
     }
 
-    let recurrence_key = event
-        .get_recurrence_id()
-        .map(|value| moment_from(&value, timezone))
-        .transpose()?
-        .map(|moment| {
-            if start.all_day {
-                moment.local.date().format("%Y-%m-%d").to_string()
-            } else {
-                format_local(moment.utc.with_timezone(&timezone).naive_local())
-            }
-        });
+    let recurrence_id = event.get_recurrence_id();
 
     let rrule = event.property_value("RRULE").map(|value| {
         value
@@ -293,19 +344,21 @@ fn parse_event(event: &IcsEvent, fallback: Tz) -> Result<ParsedEvent, ServiceErr
 
     Ok(ParsedEvent {
         uid: uid.clone(),
-        recurrence_key,
+        recurrence_id,
         exdates,
         input: EventInput {
             calendar_id: String::new(),
-            title: event
-                .get_summary()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .unwrap_or("Evento importado")
-                .to_string(),
-            description: event.get_description().unwrap_or("").to_string(),
-            location: event.get_location().unwrap_or("").to_string(),
-            url: event.get_url().unwrap_or("").to_string(),
+            title: truncate_chars(
+                event
+                    .get_summary()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or("Evento importado"),
+                200,
+            ),
+            description: truncate_chars(event.get_description().unwrap_or(""), 4000),
+            location: truncate_chars(event.get_location().unwrap_or(""), 500),
+            url: importable_url(event.get_url().unwrap_or("")),
             start: start_input,
             end: end_input,
             all_day: start.all_day,
@@ -344,13 +397,14 @@ fn parse_task(todo: &IcsTodo, fallback: Tz) -> Result<ParsedTask, ServiceError> 
         completed_at,
         input: TaskInput {
             calendar_id: String::new(),
-            title: todo
-                .get_summary()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .unwrap_or("Tarea importada")
-                .to_string(),
-            description: todo.get_description().unwrap_or("").to_string(),
+            title: truncate_chars(
+                todo.get_summary()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or("Tarea importada"),
+                200,
+            ),
+            description: truncate_chars(todo.get_description().unwrap_or(""), 4000),
             status: task_status(todo.get_status()).to_string(),
             priority: task_priority(todo.get_priority()),
             due_local,
@@ -394,6 +448,21 @@ fn replace_exdates(
         )?;
     }
     Ok(())
+}
+
+fn occurrence_key(
+    value: &DatePerhapsTime,
+    master_timezone: Tz,
+    master_all_day: bool,
+) -> Result<String, ServiceError> {
+    let moment = moment_from(value, master_timezone)?;
+    if master_all_day {
+        Ok(moment.local.date().format("%Y-%m-%d").to_string())
+    } else {
+        Ok(format_local(
+            moment.utc.with_timezone(&master_timezone).naive_local(),
+        ))
+    }
 }
 
 pub fn import_ics(
@@ -440,9 +509,10 @@ pub fn import_ics(
     }
 
     let mut event_ids: HashMap<String, String> = HashMap::new();
+    let mut event_zones: HashMap<String, (Tz, bool)> = HashMap::new();
     for mut parsed in events
         .iter()
-        .filter(|event| event.recurrence_key.is_none())
+        .filter(|event| event.recurrence_id.is_none())
         .cloned()
     {
         parsed.input.calendar_id = calendar_id.to_string();
@@ -468,12 +538,18 @@ pub fn import_ics(
             },
         };
         replace_exdates(conn, &user_id, &event_id, &parsed.exdates)?;
+        let timezone = parsed
+            .input
+            .timezone
+            .parse::<Tz>()
+            .map_err(|_| ServiceError::InvalidTimezone(parsed.input.timezone.clone()))?;
+        event_zones.insert(parsed.uid.clone(), (timezone, parsed.input.all_day));
         event_ids.insert(parsed.uid.clone(), event_id);
     }
 
     for mut parsed in events
         .into_iter()
-        .filter(|event| event.recurrence_key.is_some())
+        .filter(|event| event.recurrence_id.is_some())
     {
         let Some(event_id) = event_ids.get(&parsed.uid).cloned().or_else(|| {
             find_by_uid(conn, "events", &user_id, &parsed.uid)
@@ -486,9 +562,24 @@ pub fn import_ics(
             ));
             continue;
         };
-        let Some(occurrence) = parsed.recurrence_key.take() else {
+        let Some(recurrence_id) = parsed.recurrence_id.take() else {
             continue;
         };
+        let (master_timezone, master_all_day) = match event_zones.get(&parsed.uid) {
+            Some(value) => *value,
+            None => {
+                let (timezone, all_day): (String, i64) = conn.query_row(
+                    "SELECT timezone, all_day FROM events WHERE id = ?1",
+                    [&event_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                let timezone = timezone
+                    .parse::<Tz>()
+                    .map_err(|_| ServiceError::InvalidTimezone(timezone))?;
+                (timezone, all_day != 0)
+            }
+        };
+        let occurrence = occurrence_key(&recurrence_id, master_timezone, master_all_day)?;
         parsed.input.calendar_id = calendar_id.to_string();
         parsed.input.rrule = None;
         if let Err(error) =
@@ -1119,6 +1210,87 @@ mod tests {
         assert!(exported.contains("STATUS:COMPLETED"));
         assert!(exported.contains("STATUS:CANCELLED"));
         assert!(exported.contains("RRULE:FREQ=DAILY;COUNT=3"));
+    }
+
+    #[test]
+    fn recurrencia_id_usa_la_zona_del_maestro() {
+        let mut conn = onboarded();
+        let calendar = calendar_id(&conn);
+        let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:tz-series\r\nDTSTART;TZID=America/Mexico_City:20261214T100000\r\nDTEND;TZID=America/Mexico_City:20261214T110000\r\nSUMMARY:Serie\r\nRRULE:FREQ=DAILY;COUNT=2\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:tz-series\r\nRECURRENCE-ID;TZID=America/Mexico_City:20261215T100000\r\nDTSTART;TZID=Europe/Madrid:20261215T170000\r\nDTEND;TZID=Europe/Madrid:20261215T180000\r\nSUMMARY:Madrid\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+        let report =
+            import_ics(&mut conn, ics, &calendar, "America/Mexico_City").expect("importar");
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let events = service::list_events(
+            &conn,
+            "2026-12-01T00:00:00Z",
+            "2027-01-01T00:00:00Z",
+            "America/Mexico_City",
+        )
+        .expect("eventos");
+        let madrid = events
+            .iter()
+            .find(|event| event.title == "Madrid")
+            .expect("excepción");
+        assert_eq!(madrid.start_local, "2026-12-15T17:00:00");
+        assert_eq!(madrid.occurrence_id, "2026-12-15T10:00:00");
+    }
+
+    #[test]
+    fn importa_duracion_y_trunca_campos_largos() {
+        let mut conn = onboarded();
+        let calendar = calendar_id(&conn);
+        let long_title = "T".repeat(300);
+        let long_description = "D".repeat(5000);
+        let ics = format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:duracion-dias\r\nDTSTART;VALUE=DATE:20261214\r\nDURATION:P3D\r\nSUMMARY:{long_title}\r\nDESCRIPTION:{long_description}\r\nURL:mailto:persona@example.com\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:duracion-horas\r\nDTSTART;TZID=America/Mexico_City:20261215T100000\r\nDURATION:PT2H\r\nSUMMARY:Horas\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:duracion-minutos\r\nDTSTART;TZID=America/Mexico_City:20261216T100000\r\nDURATION:PT1H30M\r\nSUMMARY:Minutos\r\nEND:VEVENT\r\nBEGIN:VTODO\r\nUID:tarea-larga\r\nSUMMARY:{long_title}\r\nDESCRIPTION:{long_description}\r\nEND:VTODO\r\nEND:VCALENDAR\r\n"
+        );
+
+        let report =
+            import_ics(&mut conn, &ics, &calendar, "America/Mexico_City").expect("importar");
+        assert_eq!(report.events_created, 3, "{report:?}");
+        assert_eq!(report.tasks_created, 1);
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+
+        let events = service::list_events(
+            &conn,
+            "2026-12-01T00:00:00Z",
+            "2027-01-01T00:00:00Z",
+            "America/Mexico_City",
+        )
+        .expect("eventos");
+        let days = events
+            .iter()
+            .find(|event| event.title.chars().count() == 200 && event.all_day)
+            .expect("evento de días");
+        assert_eq!(days.end_local, "2026-12-17");
+        assert_eq!(days.description.chars().count(), 4000);
+        assert!(days.url.is_empty());
+        let hours = events
+            .iter()
+            .find(|event| event.title == "Horas")
+            .expect("evento de horas");
+        assert_eq!(hours.end_local, "2026-12-15T12:00:00");
+        let minutes = events
+            .iter()
+            .find(|event| event.title == "Minutos")
+            .expect("evento de minutos");
+        assert_eq!(minutes.end_local, "2026-12-16T11:30:00");
+
+        let tasks = service::list_tasks(&conn).expect("tareas");
+        assert_eq!(tasks[0].title.chars().count(), 200);
+        assert_eq!(tasks[0].description.chars().count(), 4000);
+    }
+
+    #[test]
+    fn rechaza_duracion_invalida() {
+        let mut conn = onboarded();
+        let calendar = calendar_id(&conn);
+        let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:duracion-mala\r\nDTSTART:20261214T100000Z\r\nDURATION:PXX\r\nSUMMARY:Mala\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let report = import_ics(&mut conn, ics, &calendar, "UTC").expect("importar");
+        assert_eq!(report.events_created, 0);
+        assert_eq!(report.skipped, 1);
+        assert!(report.errors[0].contains("DURATION"));
     }
 
     #[test]

@@ -40,6 +40,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::list_backups,
         commands::create_backup,
         commands::restore_backup,
+        commands::import_ics_content,
+        commands::export_ics_content,
         commands::import_ics_file,
         commands::export_ics_file,
         commands::list_tasks,
@@ -72,7 +74,9 @@ pub fn run() {
                         }
                         Err(error) => {
                             eprintln!("[tempora] no se pudo abrir la base: {error}");
-                            (None, Some(error.to_string()), None)
+                            // Conserva la ruta para poder restaurar un backup
+                            // aunque la base actual no abra.
+                            (None, Some(error.to_string()), Some(path))
                         }
                     }
                 }
