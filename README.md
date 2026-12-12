@@ -2,7 +2,7 @@
 
 Calendario personal **local-first** para Linux y Android. Sin cuentas, sin nube y sin telemetría: tus datos viven en tu dispositivo.
 
-> **Estado:** F3 · Recurrencia y zonas horarias en revisión. F0–F2 aprobadas. Consulta [`docs/ESTADO.md`](docs/ESTADO.md).
+> **Estado:** F3 · Recurrencia y zonas horarias aprobada (2026-12-12). Siguiente: F4 · Tareas y búsqueda. Consulta [`docs/ESTADO.md`](docs/ESTADO.md).
 
 ## Stack
 
