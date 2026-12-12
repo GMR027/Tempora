@@ -2,7 +2,7 @@
 
 **Fecha:** 2026-12-12
 **Rama:** `fase/5-portabilidad`
-**Estado:** Aprobable; pendiente de aprobación del usuario
+**Estado:** Aprobada por el usuario el 2026-12-12; Hito A aprobado con ICS Android pendiente F10
 **Alcance:** import/export `.ics`, backups automáticos y restauración, ajustes completos, i18n es/en, archivos vía portal en Flatpak y smoke del núcleo en Android.
 
 ## 1. Resumen
@@ -147,7 +147,7 @@ Sin P0. La primera revisión encontró 4 P1 y varios P2; todos los bloqueos se c
 - [x] Pruebas Rust, web y E2E en verde
 - [x] Builds Linux, Flatpak y APK finales
 - [x] Revisión independiente (sin P0/P1/P2 abiertos)
-- [ ] Aprobación explícita del usuario
+- [x] Aprobación explícita del usuario
 
 ## 11. Propuesta para F6
 

@@ -3,9 +3,9 @@
 > Fuente de verdad del avance. Se lee al inicio de cada sesión y se actualiza al cerrar cada fase.
 
 **Última actualización:** 2026-12-12
-**Fase en curso:** F5 · Portabilidad de datos + checkpoint Android
-**Última fase aprobada:** F4 · Tareas y búsqueda (2026-12-12)
-**Siguiente fase pendiente:** F5 · Portabilidad de datos + checkpoint Android
+**Fase en curso:** ninguna
+**Última fase aprobada:** F5 · Portabilidad de datos + checkpoint Android (2026-12-12)
+**Siguiente fase pendiente:** F6 · Recordatorios Linux
 
 ## Tablero
 
@@ -16,7 +16,7 @@
 | F2 | Eventos y vistas | Aprobada | 2026-12-11 | [REPORTE.md](reportes/fase-2/REPORTE.md) | Tag `fase-2-aprobada`; 49 Rust, 28 web, 1 E2E |
 | F3 | Recurrencia y zonas horarias | Aprobada | 2026-12-12 | [REPORTE.md](reportes/fase-3/REPORTE.md) | Tag `fase-3-aprobada` |
 | F4 | Tareas y búsqueda | Aprobada | 2026-12-12 | [REPORTE.md](reportes/fase-4/REPORTE.md) | Tag `fase-4-aprobada`; 99 Rust, 57 web, 6 E2E |
-| F5 | Portabilidad de datos + checkpoint Android | En revisión | 2026-12-12 | [REPORTE.md](reportes/fase-5/REPORTE.md) | 123 Rust, 70 web, 7 E2E; Android 16 probado; ICS Android pendiente F10 |
+| F5 | Portabilidad de datos + checkpoint Android | Aprobada | 2026-12-12 | [REPORTE.md](reportes/fase-5/REPORTE.md) | Tag `fase-5-aprobada`; Hito A con ICS Android runtime en F10 |
 | F6 | Recordatorios Linux | Pendiente | — | — | — |
 | F7 | Recordatorios Android | Pendiente | — | — | Requiere teléfono físico |
 | F8 | Widget Android | Pendiente | — | — | Requiere teléfono físico |
@@ -61,3 +61,4 @@
 - **2026-12-12** — F4 **aprobada** por el usuario. Rama fusionada en `main`, tag `fase-4-aprobada`. Siguiente fase pendiente: F5 · Portabilidad de datos + checkpoint Android (requiere teléfono físico).
 - **2026-12-12** — F5 iniciada: ICS, backups, ajustes, i18n y checkpoint Android. Teléfono emparejado por depuración inalámbrica.
 - **2026-12-12** — F5 construida y en revisión: ICS con UID, backups, ajustes, i18n, responsive y smoke Android. 123 Rust, 70 web, 7 E2E.
+- **2026-12-12** — F5 **aprobada** por el usuario. Hito A aprobado con la salvedad de probar ICS runtime en Android durante F10. Rama fusionada en `main`, tag `fase-5-aprobada`. Siguiente fase pendiente: F6 · Recordatorios Linux.
