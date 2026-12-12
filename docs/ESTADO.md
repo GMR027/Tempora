@@ -3,15 +3,15 @@
 > Fuente de verdad del avance. Se lee al inicio de cada sesión y se actualiza al cerrar cada fase.
 
 **Última actualización:** 2026-12-11
-**Fase en curso:** F0 · Fundaciones (en revisión)
-**Última fase aprobada:** ninguna
-**Siguiente fase pendiente:** F0 · Fundaciones
+**Fase en curso:** ninguna
+**Última fase aprobada:** F0 · Fundaciones (2026-12-11)
+**Siguiente fase pendiente:** F1 · Calendarios y armazón
 
 ## Tablero
 
 | Fase | Nombre | Estado | Fecha | Reporte | Notas |
 |---|---|---|---|---|---|
-| F0 | Fundaciones | En revisión | 2026-12-11 | [REPORTE.md](reportes/fase-0/REPORTE.md) | APK verificado; instalación real en F5 |
+| F0 | Fundaciones | Aprobada | 2026-12-11 | [REPORTE.md](reportes/fase-0/REPORTE.md) | Tag `fase-0-aprobada`; instalación real del APK en F5 |
 | F1 | Calendarios y armazón | Pendiente | — | — | — |
 | F2 | Eventos y vistas | Pendiente | — | — | — |
 | F3 | Recurrencia y zonas horarias | Pendiente | — | — | — |
@@ -43,4 +43,5 @@
 
 - **2026-12-11** — Plan de 11 fases aprobado y guardado. Proyecto sin iniciar; siguiente fase: F0 · Fundaciones.
 - **2026-12-11** — F0 iniciada. Decisiones: identidad `GMR027 <GMR027@users.noreply.github.com>`, app id `io.github.gmr027.tempora`, rama por fase, teléfono antes de F5. El APK se verifica por firma/manifiesto en F0; instalación real en F5.
-- **2026-12-11** — F0 construida y en revisión. Toolchain, scaffold, IPC tipado, SQLite con migraciones versionadas, RPM, Flatpak GNOME 50, spike FullCalendar 7 y APK arm64 verificado. Revisión independiente sin P0/P1 abiertos; hallazgos P2 corregidos. Pendiente de aprobación del usuario.
+- **2026-12-11** — F0 construida y en revisión. Toolchain, scaffold, IPC tipado, SQLite con migraciones versionadas, RPM, Flatpak GNOME 50, spike FullCalendar 7 y APK arm64 verificado. Revisión independiente sin P0/P1 abiertos; hallazgos P2 corregidos.
+- **2026-12-11** — F0 **aprobada** por el usuario. Rama fusionada en `main`, tag `fase-0-aprobada`. Siguiente fase pendiente: F1 · Calendarios y armazón.

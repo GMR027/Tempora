@@ -2,7 +2,7 @@
 
 **Fecha:** 2026-12-11
 **Rama:** `fase/0-fundaciones`
-**Estado:** En revisión; construcción y verificaciones completas, pendiente de aprobación del usuario
+**Estado:** Aprobada por el usuario el 2026-12-11
 **Alcance:** fundaciones del proyecto, sin funcionalidad de calendario todavía.
 
 ## 1. Resumen
