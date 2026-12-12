@@ -2,7 +2,7 @@
 
 **Fecha:** 2026-12-12
 **Rama:** `fase/4-tareas-busqueda`
-**Estado:** En revisión independiente
+**Estado:** En revisión; veredicto independiente aprobable, pendiente de aprobación del usuario
 **Alcance:** CRUD de tareas con estado, prioridad y vencimiento; vista y superposición en el calendario; búsqueda FTS5 sin acentos con filtros y resultados agrupados.
 
 ## 1. Resumen
@@ -133,6 +133,8 @@ Sin P0. El revisor encontró un P1 y dos P2; todos se corrigieron:
 
 La limitación de excepciones no indexadas por título propio sigue documentada; la navegación avanzada por teclado en resultados y el retorno de foco en modales se dejan para F9.
 
+**Veredicto final:** F4 aprobable para el alcance declarado, sin P0/P1/P2 abiertos. El revisor midió 10 000 series mensuales terminadas fuera de rango en ~198 ms release: pasa la puerta de 200 ms pero sin margen; queda como P3 no bloqueante.
+
 ## 10. Bugs conocidos y limitaciones
 
 1. **Búsqueda de excepciones:** el índice guarda el maestro del evento; una instancia con título propio solo se encuentra por el título del maestro. Sin filtro de fechas, el calendario del resultado es el del maestro; con rango se aplica el de la ocurrencia.
@@ -144,7 +146,8 @@ La limitación de excepciones no indexadas por título propio sigue documentada;
 7. **Series enormes en rangos amplios:** si una serie supera el límite de 5 000 ocurrencias, se omite de los resultados de búsqueda sin abortar el resto.
 8. **Navegación avanzada:** flechas dentro de resultados y retorno/trampa de foco en modales quedan para F9.
 9. **Selección de eventos:** con texto y rango se procesan las coincidencias por relevancia FTS y se corta al llegar a 50; después se ordenan por fecha. No se recorren todos los maestros para elegir los 50 más antiguos.
-10. **Captura nativa con datos de demostración:** usa una copia de la base local con tareas sembradas, no la base personal.
+10. **Series mensuales/anuales terminadas:** no se descartan por la cota segura y se expanden; 10 000 de ellas fuera de rango rondan los 200 ms en la medición del revisor (P3 no bloqueante).
+11. **Captura nativa con datos de demostración:** usa una copia de la base local con tareas sembradas, no la base personal.
 
 ## 11. Checklist de aceptación
 

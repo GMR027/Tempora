@@ -1,5 +1,5 @@
 == APK F4 final ==
--rw-r--r--. 1 edgar edgar 311M dic 12 07:29 /home/edgar/Documentos/programacion/Tempora/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+-rw-r--r--. 1 edgar edgar 311M dic 12 07:35 /home/edgar/Documentos/programacion/Tempora/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
 
 == firma ==
 Signer #1 certificate DN: C=US, O=Android, CN=Android Debug
@@ -13,7 +13,7 @@ minSdk: 26
 targetSdk: 36
 
 == ABIs ==
-167748528  01-01-1981 01:01   lib/arm64-v8a/libtempora_lib.so
+167749408  01-01-1981 01:01   lib/arm64-v8a/libtempora_lib.so
 
 == manifiesto ==
 8:        android:minSdkVersion="26"
@@ -22,4 +22,4 @@ targetSdk: 36
 30:        android:allowBackup="false"
 
 == sha256 ==
-4c67c07a9ea7a59f4e4028aeb15e760fc1ed259268809c01cb91f576da59422f  /home/edgar/Documentos/programacion/Tempora/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+e2602b44d9adad29072da9917ce73808fa5cadd0d155bdfc6850334e98f8e5de  /home/edgar/Documentos/programacion/Tempora/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
