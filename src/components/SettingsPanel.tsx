@@ -1,4 +1,4 @@
-import { save } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 
@@ -113,10 +113,34 @@ export default function SettingsPanel({ bootstrap, onClose }: Props) {
     },
   });
 
-  const importIcs = useMutation({
+  const importIcsContent = useMutation({
     mutationFn: async (file: File) =>
       commands.importIcsContent(await file.text(), icsCalendarId, bootstrap.settings.timezone),
     onSuccess: async (result) => {
+      setReport(result);
+      setError(null);
+      await queryClient.invalidateQueries({
+        predicate: (query) => query.queryKey[0] !== "backups",
+      });
+    },
+    onError: (cause) => setError(errorMessage(cause)),
+  });
+
+  const importIcsFile = useMutation({
+    mutationFn: async () => {
+      const path = await open({
+        multiple: false,
+        filters: [{ name: "iCalendar", extensions: ["ics"] }],
+      });
+      if (!path) {
+        return null;
+      }
+      return commands.importIcsFile(String(path), icsCalendarId, bootstrap.settings.timezone);
+    },
+    onSuccess: async (result) => {
+      if (!result) {
+        return;
+      }
       setReport(result);
       setError(null);
       await queryClient.invalidateQueries({
@@ -416,8 +440,14 @@ export default function SettingsPanel({ bootstrap, onClose }: Props) {
             </label>
             <button
               className="rounded border border-neutral-600 px-3 py-1.5 text-xs"
-              disabled={importIcs.isPending}
-              onClick={() => icsFileRef.current?.click()}
+              disabled={importIcsContent.isPending || importIcsFile.isPending}
+              onClick={() => {
+                if (isAndroid) {
+                  icsFileRef.current?.click();
+                } else {
+                  importIcsFile.mutate();
+                }
+              }}
               type="button"
             >
               {t("Importar ICS")}
@@ -430,7 +460,7 @@ export default function SettingsPanel({ bootstrap, onClose }: Props) {
                 const file = event.target.files?.[0];
                 event.target.value = "";
                 if (file) {
-                  importIcs.mutate(file);
+                  importIcsContent.mutate(file);
                 }
               }}
               ref={icsFileRef}
