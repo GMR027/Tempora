@@ -1,13 +1,15 @@
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.10s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.32s
      Running unittests src/lib.rs (src-tauri/target/debug/build/tempora/ef0ac9e375d7c790/out/tempora_lib-ef0ac9e375d7c790)
 
-running 4 tests
+running 6 tests
 test backup::tests::rechaza_backups_corruptos_y_nombres_invalidos ... ok
-test backup::tests::restaura_una_copia_y_conserva_los_datos ... ok
+test backup::tests::rechaza_backups_sin_tablas_requeridas ... ok
 test backup::tests::crea_backup_diario_solo_con_datos_y_una_vez ... ok
 test backup::tests::crea_lista_y_rota_backups ... ok
+test backup::tests::la_copia_previa_no_rota_la_seleccionada ... ok
+test backup::tests::restaura_una_copia_y_conserva_los_datos ... ok
 
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 111 filtered out; finished in 0.04s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 116 filtered out; finished in 0.08s
 
      Running unittests src/main.rs (src-tauri/target/debug/build/tempora/2720e33feb17464b/out/tempora-2720e33feb17464b)
 
