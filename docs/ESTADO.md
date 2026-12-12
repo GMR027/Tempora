@@ -16,7 +16,7 @@
 | F2 | Eventos y vistas | Aprobada | 2026-12-11 | [REPORTE.md](reportes/fase-2/REPORTE.md) | Tag `fase-2-aprobada`; 49 Rust, 28 web, 1 E2E |
 | F3 | Recurrencia y zonas horarias | Aprobada | 2026-12-12 | [REPORTE.md](reportes/fase-3/REPORTE.md) | Tag `fase-3-aprobada` |
 | F4 | Tareas y búsqueda | Aprobada | 2026-12-12 | [REPORTE.md](reportes/fase-4/REPORTE.md) | Tag `fase-4-aprobada`; 99 Rust, 57 web, 6 E2E |
-| F5 | Portabilidad de datos + checkpoint Android | En curso | 2026-12-12 | — | Teléfono conectado por depuración inalámbrica |
+| F5 | Portabilidad de datos + checkpoint Android | En revisión | 2026-12-12 | [REPORTE.md](reportes/fase-5/REPORTE.md) | 115 Rust, 67 web, 7 E2E; Android 16 probado |
 | F6 | Recordatorios Linux | Pendiente | — | — | — |
 | F7 | Recordatorios Android | Pendiente | — | — | Requiere teléfono físico |
 | F8 | Widget Android | Pendiente | — | — | Requiere teléfono físico |
@@ -60,3 +60,4 @@
 - **2026-12-12** — F4 construida y en revisión: tareas con estado/prioridad/vencimiento, superposición en FullCalendar, FTS5 con disparadores, búsqueda agrupada con filtros y 6 E2E. 99 Rust, 57 web; búsqueda 10k en 1,61 ms; 10k series en 96 ms; fuera de rango 102 ms.
 - **2026-12-12** — F4 **aprobada** por el usuario. Rama fusionada en `main`, tag `fase-4-aprobada`. Siguiente fase pendiente: F5 · Portabilidad de datos + checkpoint Android (requiere teléfono físico).
 - **2026-12-12** — F5 iniciada: ICS, backups, ajustes, i18n y checkpoint Android. Teléfono emparejado por depuración inalámbrica.
+- **2026-12-12** — F5 construida y en revisión: ICS con UID, backups, ajustes, i18n, responsive y smoke Android. 115 Rust, 67 web, 7 E2E.

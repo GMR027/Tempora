@@ -1,0 +1,18 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.70s
+     Running unittests src/lib.rs (src-tauri/target/debug/build/tempora/ef0ac9e375d7c790/out/tempora_lib-ef0ac9e375d7c790)
+
+running 5 tests
+test ical::tests::exporta_exdate_y_recurrence_id ... ok
+test ical::tests::importa_todo_el_dia_y_excepcion_de_serie ... ok
+test ical::tests::rechaza_archivos_corruptos_y_calendarios_inexistentes ... ok
+test ical::tests::importa_ics_de_google_con_rrule_exdate_y_tarea ... ok
+test ical::tests::exporta_e_importa_round_trip ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 106 filtered out; finished in 0.05s
+
+     Running unittests src/main.rs (src-tauri/target/debug/build/tempora/2720e33feb17464b/out/tempora-2720e33feb17464b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

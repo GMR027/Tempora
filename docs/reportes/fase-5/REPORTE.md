@@ -2,7 +2,7 @@
 
 **Fecha:** 2026-12-12
 **Rama:** `fase/5-portabilidad`
-**Estado:** En revisión
+**Estado:** En revisión independiente
 **Alcance:** import/export `.ics`, backups automáticos y restauración, ajustes completos, i18n es/en, archivos vía portal en Flatpak y smoke del núcleo en Android.
 
 ## 1. Resumen
@@ -23,7 +23,7 @@ Los ajustes incorporan formato de hora 12/24 h, tema, idioma es/en, calendario p
 | i18n | Interfaz completa es/en con diccionario propio | Hecho |
 | Archivos | Diálogo del sistema vía `tauri-plugin-dialog` (portal XDG en Flatpak) | Hecho |
 | Android | Layout responsive, vista de agenda en móvil y smoke del núcleo | Hecho |
-| Pruebas | 111 Rust, 67 web y 7 E2E Playwright | Hecho |
+| Pruebas | 115 Rust, 67 web y 7 E2E Playwright | Hecho |
 | Builds | RPM, Flatpak y APK verificados | Pendiente |
 
 ## 3. Modelo y reglas
@@ -52,11 +52,11 @@ Los ajustes incorporan formato de hora 12/24 h, tema, idioma es/en, calendario p
 
 | Suite | Resultado |
 |---|---|
-| `cargo test` | 111/111 |
+| `cargo test` | 115/115 |
 | `vitest run --coverage` | 67/67 |
 | Playwright E2E | 7/7 |
-| Cobertura Rust | Pendiente |
-| Cobertura web | Pendiente |
+| Cobertura Rust | 94,85 % líneas (ICS 90,28 %) |
+| Cobertura web | 87,04 % líneas, 78,82 % ramas |
 | `tsc`, ESLint, Prettier, Clippy, fmt | Limpios |
 
 Casos cubiertos:
@@ -89,11 +89,14 @@ Casos cubiertos:
 |---|---|
 | `evidencia/android-onboarding.png` | Onboarding en el teléfono |
 | `evidencia/android-principal.png` | Panel, tareas y calendario responsive |
-| `evidencia/android-calendario.png` | Evento y tarea creados |
+| `evidencia/android-search.png` | Búsqueda con evento y tarea en Android |
 | `evidencia/pruebas-ics.txt` | Salida de pruebas iCalendar |
 | `evidencia/pruebas-backup.txt` | Salida de pruebas de backups |
 | `evidencia/rpm-verificacion.txt` | RPM, metadatos y SHA-256 |
 | `evidencia/flatpak-verificacion.txt` | Flatpak, runtime, WebKit y portal |
+| `evidencia/portales-flatpak.txt` | FileChooser del portal y backup automático |
+| `evidencia/cobertura-rust.txt` | Cobertura Rust |
+| `evidencia/cobertura-web.txt` | Cobertura web |
 | `evidencia/apk-verificacion.txt` | Firma, SDK, ABI y SHA-256 |
 
 ## 8. Bugs conocidos y limitaciones
@@ -116,7 +119,7 @@ Casos cubiertos:
 - [x] i18n es/en
 - [x] Layout responsive y APK probado en Android
 - [x] Pruebas Rust, web y E2E en verde
-- [ ] Builds Linux, Flatpak y APK finales
+- [x] Builds Linux, Flatpak y APK finales
 - [ ] Revisión independiente
 - [ ] Aprobación explícita del usuario
 

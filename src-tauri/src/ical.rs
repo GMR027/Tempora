@@ -323,6 +323,9 @@ fn parse_task(todo: &IcsTodo, fallback: Tz) -> Result<ParsedTask, ServiceError> 
         .map(ToString::to_string)
         .unwrap_or_else(|| format!("import-{}", Uuid::now_v7()));
 
+    if todo.property_value("DUE").is_some() && todo.get_due().is_none() {
+        return Err(ServiceError::InvalidIcs("DUE inválido en VTODO".into()));
+    }
     let due = todo
         .get_due()
         .map(|value| moment_from(&value, fallback))
@@ -617,7 +620,10 @@ fn push_event(
     }
     if let Some(occurrence) = occurrence {
         let property = if occurrence_all_day {
-            date_property(occurrence, "RECURRENCE-ID", None)
+            let value = NaiveDate::parse_from_str(occurrence, "%Y-%m-%d")
+                .map(|value| value.format("%Y%m%d").to_string())
+                .unwrap_or_else(|_| occurrence.replace('-', ""));
+            date_property(&value, "RECURRENCE-ID", None)
         } else {
             let value = NaiveDateTime::parse_from_str(occurrence, "%Y-%m-%dT%H:%M:%S")
                 .map(|value| value.format("%Y%m%dT%H%M%S").to_string())
@@ -996,6 +1002,126 @@ mod tests {
         assert!(exported.contains("EXDATE;TZID=America/Mexico_City:20261221T100000"));
         assert!(exported.contains("RECURRENCE-ID;TZID=America/Mexico_City:20261228T100000"));
         assert!(exported.contains("SUMMARY:Movida"));
+    }
+
+    #[test]
+    fn importa_variantes_de_fechas_estados_y_prioridades() {
+        let mut conn = onboarded();
+        let calendar = calendar_id(&conn);
+        let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:utc\r\nDTSTART:20261215T160000Z\r\nDTEND:20261215T170000Z\r\nSUMMARY:UTC\r\nSTATUS:TENTATIVE\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:flotante\r\nDTSTART:20261216T090000\r\nDTEND:20261216T100000\r\nSUMMARY:Flotante\r\nSTATUS:CANCELLED\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:sin-fin\r\nDTSTART:20261217T090000\r\nSUMMARY:Sin fin\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:sin-titulo\r\nDTSTART;VALUE=DATE:20261218\r\nEND:VEVENT\r\nBEGIN:VTODO\r\nUID:tarea-alta\r\nSUMMARY:Tarea alta\r\nPRIORITY:1\r\nSTATUS:IN-PROCESS\r\nDUE:20261219T090000Z\r\nEND:VTODO\r\nBEGIN:VTODO\r\nUID:tarea-cancelada\r\nSUMMARY:Tarea cancelada\r\nPRIORITY:0\r\nSTATUS:CANCELLED\r\nCOMPLETED:20261212T120000Z\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+
+        let report =
+            import_ics(&mut conn, ics, &calendar, "America/Mexico_City").expect("importar");
+        assert_eq!(report.events_created, 4);
+        assert_eq!(report.tasks_created, 2);
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+
+        let events = service::list_events(
+            &conn,
+            "2026-12-01T00:00:00Z",
+            "2027-01-01T00:00:00Z",
+            "America/Mexico_City",
+        )
+        .expect("eventos");
+        assert_eq!(events.len(), 4);
+        assert!(events.iter().any(|event| event.status == "tentative"));
+        assert!(events.iter().any(|event| event.status == "cancelled"));
+        let default_end = events
+            .iter()
+            .find(|event| event.title == "Sin fin")
+            .expect("sin fin");
+        assert_eq!(default_end.end_local, "2026-12-17T10:00:00");
+        assert!(events.iter().any(|event| event.title == "Evento importado"));
+        assert!(events.iter().any(|event| event.timezone == "UTC"));
+
+        let tasks = service::list_tasks(&conn).expect("tareas");
+        assert_eq!(tasks.len(), 2);
+        assert!(
+            tasks
+                .iter()
+                .any(|task| task.priority == 3 && task.status == "pending")
+        );
+        assert!(
+            tasks
+                .iter()
+                .any(|task| task.status == "cancelled" && task.completed_at.is_some())
+        );
+    }
+
+    #[test]
+    fn reporta_elementos_invalidos_sin_abortar_el_archivo() {
+        let mut conn = onboarded();
+        let calendar = calendar_id(&conn);
+        let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:zona-mala\r\nDTSTART;TZID=Marte/Olympus:20261214T100000\r\nSUMMARY:Zona mala\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:sin-inicio\r\nSUMMARY:Sin inicio\r\nEND:VEVENT\r\nBEGIN:VTODO\r\nUID:tarea-mala\r\nSUMMARY:Tarea mala\r\nDUE;VALUE=DATE:20261340\r\nEND:VTODO\r\nBEGIN:VEVENT\r\nUID:valido\r\nDTSTART:20261214T100000Z\r\nDTEND:20261214T110000Z\r\nSUMMARY:Válido\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+        let report =
+            import_ics(&mut conn, ics, &calendar, "America/Mexico_City").expect("importar");
+        assert_eq!(report.events_created, 1);
+        assert_eq!(report.skipped, 3);
+        assert_eq!(report.errors.len(), 3);
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|error| error.contains("Marte/Olympus"))
+        );
+        assert!(report.errors.iter().any(|error| error.contains("DTSTART")));
+    }
+
+    #[test]
+    fn exporta_todo_el_dia_exdate_y_prioridades() {
+        let mut conn = onboarded();
+        let calendar = calendar_id(&conn);
+        let mut all_day = event_input(&calendar);
+        all_day.title = "Serie diaria".into();
+        all_day.all_day = true;
+        all_day.start = "2026-12-14".into();
+        all_day.end = "2026-12-15".into();
+        all_day.rrule = Some("FREQ=DAILY;COUNT=3".into());
+        let event = service::create_event(&mut conn, &all_day).expect("evento");
+        service::delete_event_occurrence(&mut conn, &event.id, "2026-12-15").expect("exdate");
+        let mut moved = all_day.clone();
+        moved.title = "Movida todo el día".into();
+        moved.start = "2026-12-16".into();
+        moved.end = "2026-12-17".into();
+        service::update_event_occurrence(&mut conn, &event.id, "2026-12-16", &moved)
+            .expect("override todo el día");
+
+        let mut priority_one = task_input(&calendar);
+        priority_one.title = "Prioridad baja".into();
+        priority_one.priority = 1;
+        service::create_task(&mut conn, &priority_one).expect("tarea 1");
+        let mut priority_two = task_input(&calendar);
+        priority_two.title = "Prioridad media".into();
+        priority_two.priority = 2;
+        priority_two.status = "completed".into();
+        service::create_task(&mut conn, &priority_two).expect("tarea 2");
+        let mut cancelled = task_input(&calendar);
+        cancelled.title = "Cancelada".into();
+        cancelled.priority = 0;
+        cancelled.status = "cancelled".into();
+        service::create_task(&mut conn, &cancelled).expect("tarea 3");
+
+        let exported = export_ics(&conn, &calendar, "America/Mexico_City").expect("exportar");
+        assert!(exported.contains("EXDATE;VALUE=DATE:20261215"));
+        assert!(exported.contains("RECURRENCE-ID;VALUE=DATE:20261216"));
+        assert!(exported.contains("PRIORITY:9"));
+        assert!(exported.contains("PRIORITY:5"));
+        assert!(exported.contains("STATUS:COMPLETED"));
+        assert!(exported.contains("STATUS:CANCELLED"));
+        assert!(exported.contains("RRULE:FREQ=DAILY;COUNT=3"));
+    }
+
+    #[test]
+    fn importa_horas_ambiguas_y_rechaza_huecos_dst() {
+        let mut conn = onboarded();
+        let calendar = calendar_id(&conn);
+        let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:dst-ambiguo\r\nDTSTART;TZID=America/New_York:20261101T013000\r\nDTEND;TZID=America/New_York:20261101T023000\r\nSUMMARY:Ambiguo\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:dst-hueco\r\nDTSTART;TZID=America/New_York:20260308T023000\r\nDTEND;TZID=America/New_York:20260308T033000\r\nSUMMARY:Hueco\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+        let report = import_ics(&mut conn, ics, &calendar, "America/New_York").expect("importar");
+        assert_eq!(report.events_created, 1);
+        assert_eq!(report.skipped, 1);
+        assert!(report.errors[0].contains("hueco"));
     }
 
     #[test]

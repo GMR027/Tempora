@@ -1,0 +1,19 @@
+== Flatpak F5 final ==
+                 ID: io.github.gmr027.tempora
+         Referencia: app/io.github.gmr027.tempora/aarch64/master
+       Arquitectura: aarch64
+               Rama: master
+             Origen: tempora-origin
+          Colección: 
+        Instalación: user
+          Instalada: 10.8 MB
+Tiempo de ejecución: org.gnome.Platform/aarch64/50
+                Sdk: org.gnome.Sdk/aarch64/50
+
+             Commit: fef2c6263e39ea36bea208cc1f4437e3191c08a61347ebb72433bc4958…
+
+== WebKit ==
+/usr/lib/aarch64-linux-gnu/libwebkit2gtk-4.1.so.0
+
+== Portal ==
+  interface org.freedesktop.portal.FileChooser {
