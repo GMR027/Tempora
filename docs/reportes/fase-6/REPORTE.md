@@ -2,7 +2,7 @@
 
 **Fecha:** 2026-12-12
 **Rama:** `fase/6-recordatorios-linux`
-**Estado:** Aprobable por revisión independiente; pendiente de aprobación del usuario
+**Estado:** Aprobada por el usuario el 2026-12-12; revisión independiente APROBABLE
 **Alcance:** recordatorios múltiples, `alarm_jobs`, scheduler Rust, notificaciones de escritorio, snooze, modo oculto, autostart, instancia única y recuperación tras suspensión.
 
 ## 1. Resumen
@@ -179,7 +179,7 @@ Limitaciones aceptadas: at-most-once, bloqueo breve del scheduler, cierre real n
 - [x] Pruebas Rust, web y E2E en verde
 - [x] Builds RPM y Flatpak finales
 - [x] Revisión independiente (APROBABLE, sin P0/P1/P2 abiertos)
-- [ ] Aprobación explícita del usuario
+- [x] Aprobación explícita del usuario
 
 ## 11. Propuesta para F7
 

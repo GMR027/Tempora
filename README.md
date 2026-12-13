@@ -2,7 +2,7 @@
 
 Calendario personal **local-first** para Linux y Android. Sin cuentas, sin nube y sin telemetría: tus datos viven en tu dispositivo.
 
-> **Estado:** F5 · Portabilidad de datos + checkpoint Android aprobada (2026-12-12). Siguiente: F6 · Recordatorios Linux. Consulta [`docs/ESTADO.md`](docs/ESTADO.md).
+> **Estado:** F6 · Recordatorios Linux aprobada (2026-12-12). Siguiente: F7 · Recordatorios Android (requiere teléfono físico). Consulta [`docs/ESTADO.md`](docs/ESTADO.md).
 
 ## Stack
 
